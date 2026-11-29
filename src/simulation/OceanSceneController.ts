@@ -6,13 +6,16 @@ import { CpuWaterEngine } from './cpuWaterEngine';
 import { createOceanMaterialSet, type OceanMaterialSet } from './oceanShaders';
 import { buildMarineEcosystem, type EcosystemHandle } from './ecosystem';
 import { UnderwaterAudioEngine } from './audio';
-import type {
-  CameraPreset,
-  ComputeMode,
-  DiveTelemetry,
-  EngineCapabilities,
-  OceanParams,
-  QualityPreset,
+import {
+  formatHoursToClock,
+  getSunElevationFromHour,
+  getTimePhase,
+  type CameraPreset,
+  type ComputeMode,
+  type DiveTelemetry,
+  type EngineCapabilities,
+  type OceanParams,
+  type QualityPreset,
 } from '../types/simulation';
 
 // Scratch vectors for zero-GC per-frame updates
@@ -24,9 +27,12 @@ const _targetLook = new THREE.Vector3();
 const _sunDir = new THREE.Vector3();
 const _fogColor = new THREE.Color();
 const _aboveHorizonCol = new THREE.Color();
-const _underShallowCol = new THREE.Color(0x0b5873);
+const _underDryShallowCol = new THREE.Color(0x0b637f);
+const _underMonsoonShallowCol = new THREE.Color(0x0c5b69);
 const _underMidCol = new THREE.Color(0x06344f);
 const _underDeepCol = new THREE.Color(0x03182b);
+const _underNightShallowCol = new THREE.Color(0x031426);
+const _underNightDeepCol = new THREE.Color(0x010812);
 const _rayOrigin = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
 const _ndc = new THREE.Vector2();
@@ -175,6 +181,7 @@ export class OceanSceneController {
   private frameId = 0;
   private disposed = false;
   private initSerial = 0;
+  private shaderParamsScratch: OceanParams;
 
   constructor(
     container: HTMLElement,
@@ -185,6 +192,7 @@ export class OceanSceneController {
   ) {
     this.container = container;
     this.params = { ...initialParams };
+    this.shaderParamsScratch = { ...initialParams };
     this.onTelemetry = onTelemetry;
     this.onCapabilities = onCapabilities;
     this.onContextError = onContextError;
@@ -264,9 +272,9 @@ export class OceanSceneController {
       this.transitionGoalPitch = -0.14;
       this.transitionActive = true;
     } else if (preset === 'manta') {
-      // Live dynamic chase camera gliding alongside the Giant Manta Ray
-      this.lockedTargetId = 'manta-1';
-      this.lockedTargetName = '鬼蝠魟（領航） Manta birostris';
+      // Live dynamic chase camera gliding alongside the Maldives Reef Manta Ray
+      this.lockedTargetId = 'manta';
+      this.lockedTargetName = '珊瑚礁鬼蝠魟 Mobula alfredi';
       this.targetLockAzimuth = 0.58;
       this.targetLockElevation = 0.22;
       this.targetLockZoomScale = 1.0;
@@ -644,9 +652,24 @@ export class OceanSceneController {
   private stepSimulation(dt: number): void {
     if (!this.camera || !this.scene || !this.fog || !this.materials || !this.ecosystem) return;
 
-    // 1. Compute sun direction from elevation angle
-    const elevRad = THREE.MathUtils.degToRad(this.params.sunElevation);
-    const azimRad = 0.55;
+    // 1. Resolve effective Maldives time of day (live user clock OR manual time override)
+    let effectiveHours = this.params.timeOfDayHours;
+    let effectiveSunElev = this.params.sunElevation;
+    if (this.params.useLocalTime) {
+      const nowDate = new Date();
+      effectiveHours =
+        nowDate.getHours() + nowDate.getMinutes() / 60 + nowDate.getSeconds() / 3600;
+      effectiveSunElev = getSunElevationFromHour(effectiveHours);
+    }
+    const timePhase = getTimePhase(effectiveHours);
+    const isNight = timePhase === 'night';
+    const isDawnOrDusk = timePhase === 'dawn' || timePhase === 'dusk';
+    const isDry = this.params.season === 'northeast_dry';
+
+    // Equatorial sun arc: rises east (~06:00) -> zenith (~12:00) -> sets west (~18:30)
+    const elevRad = THREE.MathUtils.degToRad(effectiveSunElev);
+    const sunArc = THREE.MathUtils.clamp((effectiveHours - 6) / 12, 0, 1);
+    const azimRad = isNight ? 0.48 : THREE.MathUtils.lerp(-1.15, 1.15, sunArc);
     _sunDir.set(
       Math.cos(elevRad) * Math.sin(azimRad),
       Math.sin(elevRad),
@@ -655,9 +678,17 @@ export class OceanSceneController {
 
     if (this.sunLight) {
       this.sunLight.position.copy(_sunDir).multiplyScalar(70);
-      const sunsetFactor = THREE.MathUtils.smoothstep(0.42 - _sunDir.y, 0, 0.3);
-      this.sunLight.color.setRGB(1.0, 0.94 - sunsetFactor * 0.22, 0.84 - sunsetFactor * 0.36);
-      this.sunLight.intensity = 1.1 + _sunDir.y * 1.65;
+      if (isNight) {
+        // Silvery Indian Ocean moonlight over the atoll
+        this.sunLight.color.setRGB(0.46, 0.64, 0.92);
+        this.sunLight.intensity = 0.42;
+      } else {
+        const sunsetFactor = isDawnOrDusk
+          ? Math.max(0.55, THREE.MathUtils.smoothstep(0.46 - _sunDir.y, 0, 0.34))
+          : THREE.MathUtils.smoothstep(0.42 - _sunDir.y, 0, 0.3);
+        this.sunLight.color.setRGB(1.0, 0.94 - sunsetFactor * 0.24, 0.85 - sunsetFactor * 0.4);
+        this.sunLight.intensity = 1.12 + _sunDir.y * 1.65;
+      }
     }
 
     // 2. Step interactive 2D wave PDE heightfield (shared by both WebGPU ripple texture & CPU mesh!)
@@ -680,10 +711,20 @@ export class OceanSceneController {
       this.waterEngine.updateCpuCaustics(this.elapsed, this.params.waveStrength, _sunDir);
     }
 
-    // 4. Update Camera / Diver Kinematics with silky exponential damping
+    // 4. Update Maldives Marine Ecosystem FIRST so target tracking has zero 1-frame lag and instant season/time visibility!
+    const nearbySpecies = this.ecosystem.update(
+      dt,
+      this.elapsed,
+      this.camera.position,
+      _sunDir,
+      this.params.season,
+      timePhase
+    );
+
+    // 5. Update Camera / Diver Kinematics with silky exponential damping
     this.updateCameraKinematics(dt);
 
-    // 5. Determine underwater state against actual undulating wave surface
+    // 6. Determine underwater state against actual undulating wave surface
     const waveSurfaceY = this.waterEngine.sampleOceanHeight(
       this.camera.position.x,
       this.camera.position.z,
@@ -702,59 +743,98 @@ export class OceanSceneController {
       }
     }
 
-    // 6. Beer-Lambert Depth Fog & Lighting Atmosphere
+    // 7. Beer-Lambert Depth Fog & Maldives Seasonal / Night-Dive Lighting Atmosphere
     if (isUnderwater) {
       const depthNorm = THREE.MathUtils.clamp(depthMeters / 22, 0, 1);
-      if (depthNorm < 0.45) {
-        _fogColor.copy(_underShallowCol).lerp(_underMidCol, depthNorm / 0.45);
+      if (isNight) {
+        _fogColor.copy(_underNightShallowCol).lerp(_underNightDeepCol, depthNorm);
       } else {
-        _fogColor.copy(_underMidCol).lerp(_underDeepCol, (depthNorm - 0.45) / 0.55);
+        const shallowBase = isDry ? _underDryShallowCol : _underMonsoonShallowCol;
+        if (depthNorm < 0.45) {
+          _fogColor.copy(shallowBase).lerp(_underMidCol, depthNorm / 0.45);
+        } else {
+          _fogColor.copy(_underMidCol).lerp(_underDeepCol, (depthNorm - 0.45) / 0.55);
+        }
+        const sunBright = 0.52 + _sunDir.y * 0.58;
+        _fogColor.multiplyScalar(sunBright);
+        if (isDawnOrDusk) {
+          _fogColor.r = Math.min(1, _fogColor.r * 1.18 + 0.02);
+          _fogColor.g = Math.min(1, _fogColor.g * 0.96);
+        }
       }
-      // Dim slightly when sun is low
-      const sunBright = 0.55 + _sunDir.y * 0.55;
-      _fogColor.multiplyScalar(sunBright);
 
       this.fog.color.copy(_fogColor);
-      const baseDensity = THREE.MathUtils.lerp(0.056, 0.019, this.params.waterClarity);
-      this.fog.density = baseDensity * (1 + depthNorm * 0.42);
+      const baseDensity = THREE.MathUtils.lerp(0.054, 0.018, this.params.waterClarity);
+      this.fog.density = baseDensity * (1 + depthNorm * 0.42) * (isNight ? 1.32 : 1.0);
       this.scene.background = _fogColor;
 
       if (this.hemiLight) {
-        this.hemiLight.color.setHex(0x52c8e6);
-        this.hemiLight.groundColor.setHex(0x0a293a);
-        this.hemiLight.intensity = Math.max(0.45, 1.35 * Math.exp(-depthMeters * 0.048) * sunBright);
+        if (isNight) {
+          this.hemiLight.color.setHex(0x1f456e);
+          this.hemiLight.groundColor.setHex(0x040d18);
+          this.hemiLight.intensity = 0.28;
+        } else {
+          this.hemiLight.color.setHex(isDry ? 0x5cd2f0 : 0x50cbb8);
+          this.hemiLight.groundColor.setHex(0x0a293a);
+          const sunBright = 0.52 + _sunDir.y * 0.58;
+          this.hemiLight.intensity = Math.max(0.45, 1.38 * Math.exp(-depthMeters * 0.045) * sunBright);
+        }
       }
     } else {
-      const sunsetFactor = THREE.MathUtils.smoothstep(0.45 - _sunDir.y, 0, 0.32);
-      _aboveHorizonCol.setRGB(
-        THREE.MathUtils.lerp(0.61, 0.95, sunsetFactor),
-        THREE.MathUtils.lerp(0.84, 0.71, sunsetFactor),
-        THREE.MathUtils.lerp(0.92, 0.51, sunsetFactor)
-      );
+      if (isNight) {
+        _aboveHorizonCol.setRGB(0.03, 0.08, 0.16);
+      } else {
+        const sunsetFactor = isDawnOrDusk
+          ? Math.max(0.62, THREE.MathUtils.smoothstep(0.48 - _sunDir.y, 0, 0.34))
+          : THREE.MathUtils.smoothstep(0.45 - _sunDir.y, 0, 0.32);
+        _aboveHorizonCol.setRGB(
+          THREE.MathUtils.lerp(0.58, 0.96, sunsetFactor),
+          THREE.MathUtils.lerp(0.86, 0.67, sunsetFactor),
+          THREE.MathUtils.lerp(0.95, 0.48, sunsetFactor)
+        );
+      }
       this.fog.color.copy(_aboveHorizonCol);
-      this.fog.density = 0.0055;
+      this.fog.density = isNight ? 0.009 : 0.0052;
       this.scene.background = _aboveHorizonCol;
 
       if (this.hemiLight) {
-        this.hemiLight.color.setHex(0x9be2ff);
-        this.hemiLight.groundColor.setHex(0x164a66);
-        this.hemiLight.intensity = 1.15;
+        this.hemiLight.color.setHex(isNight ? 0x2c4b75 : 0x9be2ff);
+        this.hemiLight.groundColor.setHex(isNight ? 0x061424 : 0x164a66);
+        this.hemiLight.intensity = isNight ? 0.32 : 1.18;
       }
     }
 
-    // 7. Keep Dive Torch aligned smoothly with diver's view
+    // 8. Keep Dive Torch aligned smoothly with diver's view (boosted beam during night dives!)
     if (this.diveTorch && this.diveTorchTarget) {
       this.camera.getWorldDirection(_forward);
       this.diveTorch.position.copy(this.camera.position).addScaledVector(_forward, 0.35);
-      this.diveTorchTarget.position.copy(this.camera.position).addScaledVector(_forward, 16);
-      this.diveTorch.intensity = this.params.diveTorchOn && isUnderwater ? 46 : 0;
+      this.diveTorchTarget.position.copy(this.camera.position).addScaledVector(_forward, 18);
+      this.diveTorch.distance = isNight ? 48 : 38;
+      this.diveTorch.intensity = this.params.diveTorchOn && isUnderwater ? (isNight ? 66 : 46) : 0;
     }
 
-    // 8. Update Ocean & Seabed Shader Uniforms
-    this.materials.updateUniforms(this.elapsed, this.params, _sunDir, isUnderwater, depthMeters);
+    // 9. Update Ocean & Seabed Shader Uniforms (with live clock sun elevation & subtle night caustics)
+    this.shaderParamsScratch.waveStrength = this.params.waveStrength;
+    this.shaderParamsScratch.sunElevation = effectiveSunElev;
+    this.shaderParamsScratch.waterClarity = this.params.waterClarity;
+    this.shaderParamsScratch.causticsIntensity = isNight
+      ? this.params.causticsIntensity * 0.22
+      : isDawnOrDusk
+        ? this.params.causticsIntensity * 0.72
+        : this.params.causticsIntensity;
+    this.shaderParamsScratch.diveTorchOn = this.params.diveTorchOn;
+    this.shaderParamsScratch.audioEnabled = this.params.audioEnabled;
+    this.shaderParamsScratch.season = this.params.season;
+    this.shaderParamsScratch.useLocalTime = this.params.useLocalTime;
+    this.shaderParamsScratch.timeOfDayHours = effectiveHours;
 
-    // 9. Update Marine Ecosystem Creatures, Boids, Kelp, and Bubbles
-    const nearbySpecies = this.ecosystem.update(dt, this.elapsed, this.camera.position, _sunDir);
+    this.materials.updateUniforms(
+      this.elapsed,
+      this.shaderParamsScratch,
+      _sunDir,
+      isUnderwater,
+      depthMeters
+    );
 
     // 10. Scuba Regulator Breath Audio & Synchronized Exhale Bubble Burst
     const exhaleNow = this.audio.update(dt, depthMeters, isUnderwater);
@@ -777,7 +857,8 @@ export class OceanSceneController {
       this.telemetryAccum = 0;
       this.camera.getWorldDirection(_forward);
       const heading = ((Math.atan2(_forward.x, -_forward.z) * 180) / Math.PI + 360) % 360;
-      const waterTempC = Number((26.4 - Math.min(7.5, depthMeters * 0.28)).toFixed(1));
+      // Tropical Maldivian waters: ~28.8°C at surface, gentle thermocline at depth
+      const waterTempC = Number((28.8 - Math.min(4.2, depthMeters * 0.16)).toFixed(1));
 
       const speciesLog = this.ecosystem.getSpeciesLog(this.camera.position);
 
@@ -793,6 +874,8 @@ export class OceanSceneController {
         nearbySpecies,
         lockedTargetId: this.lockedTargetId,
         lockedTargetName: this.lockedTargetName,
+        timePhase,
+        formattedTime: formatHoursToClock(effectiveHours),
         speciesLog,
       });
     }
@@ -805,7 +888,7 @@ export class OceanSceneController {
     // Smooth target-lock tracking for any clicked marine creature in the Observation Log (觀測日誌)
     if (this.lockedTargetId) {
       const targetInfo = this.ecosystem.getTargetPose(this.lockedTargetId, _targetLook, _forward);
-      if (targetInfo) {
+      if (targetInfo && targetInfo.activeNow) {
         this.lockedTargetName = targetInfo.label;
 
         // Release lock seamlessly if diver manually swims with WASD/Arrow keys

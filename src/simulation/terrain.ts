@@ -318,3 +318,215 @@ export function createSoftCircleTexture(ring = false): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+/**
+ * Procedural Whale Shark (Rhincodon typus) checkerboard white spots & stripes texture.
+ */
+export function createWhaleSharkTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, size);
+  grad.addColorStop(0, '#2a4154');
+  grad.addColorStop(0.55, '#3b566b');
+  grad.addColorStop(0.85, '#688396');
+  grad.addColorStop(1, '#dce6ec');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle pale transverse stripes
+  ctx.strokeStyle = 'rgba(225, 240, 248, 0.42)';
+  ctx.lineWidth = 3;
+  for (let x = 20; x < size; x += 38) {
+    ctx.beginPath();
+    ctx.moveTo(x, 12);
+    ctx.lineTo(x + 6, size * 0.72);
+    ctx.stroke();
+  }
+
+  // Iconic checkerboard white spot constellations
+  ctx.fillStyle = 'rgba(236, 247, 252, 0.85)';
+  for (let row = 0; row < 12; row++) {
+    const y = 18 + row * 28;
+    for (let col = 0; col < 18; col++) {
+      const x = 14 + col * 28 + ((row % 2) * 10);
+      const r = 2.6 + ((row * 7 + col * 13) % 4);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/**
+ * Procedural Spotted Eagle Ray (Aetobatus narinari) dark navy dorsal wing white polka-dot pattern.
+ */
+export function createEagleRayTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#142438';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 95; i++) {
+    const x = ((i * 73) % (size - 16)) + 8;
+    const y = ((i * 131) % (size - 16)) + 8;
+    const r = 3.2 + (i % 4) * 1.1;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    if (i % 3 === 0) {
+      ctx.strokeStyle = 'rgba(226, 241, 250, 0.86)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(226, 241, 250, 0.88)';
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/**
+ * Procedural Hawksbill Turtle (Eretmochelys imbricata) vivid amber-mahogany tortoiseshell carapace.
+ */
+export function createHawksbillShellTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#5c3114';
+  ctx.fillRect(0, 0, size, size);
+
+  const rows = 5;
+  const cols = 4;
+  const cw = size / cols;
+  const ch = size / rows;
+  for (let r = -1; r <= rows; r++) {
+    for (let c = -1; c <= cols; c++) {
+      const cx = (c + (r % 2 === 0 ? 0.5 : 0)) * cw;
+      const cy = r * ch + ch * 0.5;
+      const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, cw * 0.58);
+      grad.addColorStop(0, '#e39a34');
+      grad.addColorStop(0.5, '#994b19');
+      grad.addColorStop(0.88, '#3d1c0a');
+      grad.addColorStop(1, '#261005');
+
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+        const px = cx + Math.cos(a) * cw * 0.54;
+        const py = cy + Math.sin(a) * ch * 0.56;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.strokeStyle = '#f2be6b';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/**
+ * Procedural Napoleon Wrasse (Cheilinus undulatus) turquoise-green labyrinth stripe texture.
+ */
+export function createNapoleonWrasseTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, size, size);
+  grad.addColorStop(0, '#167d87');
+  grad.addColorStop(0.5, '#25a198');
+  grad.addColorStop(1, '#368a73');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Intricate turquoise & pale lime labyrinth lines
+  ctx.strokeStyle = 'rgba(136, 245, 232, 0.65)';
+  ctx.lineWidth = 3;
+  for (let y = 10; y < size; y += 18) {
+    ctx.beginPath();
+    for (let x = 0; x <= size; x += 12) {
+      const wy = y + Math.sin(x * 0.08 + y * 0.15) * 6;
+      if (x === 0) ctx.moveTo(x, wy);
+      else ctx.lineTo(x, wy);
+    }
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/**
+ * Procedural Bluespotted Ribbontail Ray (Taeniura lymma) yellow-olive disc with vivid electric-blue spots.
+ */
+export function createBluespottedRayTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 130);
+  grad.addColorStop(0, '#9ba83e');
+  grad.addColorStop(0.7, '#7e9133');
+  grad.addColorStop(1, '#b5bd5b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Electric cobalt-cyan ocelli spots
+  for (let i = 0; i < 64; i++) {
+    const x = ((i * 59) % (size - 24)) + 12;
+    const y = ((i * 97) % (size - 24)) + 12;
+    const r = 5 + (i % 4) * 1.8;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#0ea5e9';
+    ctx.fill();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+

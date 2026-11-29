@@ -1,6 +1,6 @@
 {
-  "name": "Pelagic — 3D 水肺潛水與海洋生態模擬",
-  "description": "互動式 3D 水肺潛水與海洋生態模擬器，融合即時水面波動、海底焦散光影、斯涅爾窗與多樣海洋生物，支援 WebGPU 與 CPU 雙運算引擎，適用 GitHub Pages 靜態部署。",
+  "name": "Pelagic — 馬爾地夫 3D 水肺潛水與海洋生態模擬",
+  "description": "馬爾地夫環礁 3D 水肺潛水模擬器，整合即時海浪、海底焦散與斯涅爾窗，依西南季風／東北乾季與使用者當地時間動態出沒鯨鯊、鬼蝠魟、雙髻鯊、鷹魟等 12 種代表性海洋生物，支援 WebGPU 與 CPU 雙模式。",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

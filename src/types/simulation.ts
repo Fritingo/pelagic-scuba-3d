@@ -2,6 +2,10 @@ export type ComputeMode = 'webgpu' | 'cpu';
 
 export type QualityPreset = 'high' | 'medium' | 'eco';
 
+export type MaldivesSeason = 'northeast_dry' | 'southwest_monsoon';
+
+export type TimePhase = 'dawn' | 'day' | 'dusk' | 'night';
+
 export type CameraPreset =
   | 'scuba'
   | 'surface'
@@ -11,11 +15,14 @@ export type CameraPreset =
 
 export interface OceanParams {
   waveStrength: number; // 0.15 to 1.6
-  sunElevation: number; // 12 to 80 degrees
+  sunElevation: number; // 6 to 78 degrees
   waterClarity: number; // 0.25 to 1.0
   causticsIntensity: number; // 0.0 to 1.5
   diveTorchOn: boolean;
   audioEnabled: boolean;
+  season: MaldivesSeason;
+  useLocalTime: boolean;
+  timeOfDayHours: number; // 0.0 to 23.99
 }
 
 export interface EngineCapabilities {
@@ -31,9 +38,15 @@ export interface MarineSpeciesEntry {
   commonName: string;
   scientificName: string;
   category: string;
+  zone: string;
+  behavior: string;
+  scheduleHint: string;
+  bioSummary: string;
   distanceMeters: number;
   depthMeters: number;
   inCloseRange: boolean;
+  activeNow: boolean;
+  abundanceCount: number;
 }
 
 export interface DiveTelemetry {
@@ -48,14 +61,59 @@ export interface DiveTelemetry {
   nearbySpecies: string | null;
   lockedTargetId: string | null;
   lockedTargetName: string | null;
+  timePhase: TimePhase;
+  formattedTime: string;
   speciesLog: MarineSpeciesEntry[];
 }
 
-export const DEFAULT_OCEAN_PARAMS: OceanParams = {
-  waveStrength: 0.72,
-  sunElevation: 56,
-  waterClarity: 0.78,
-  causticsIntensity: 1.05,
-  diveTorchOn: false,
-  audioEnabled: false,
-};
+export function getSeasonFromMonth(month1To12: number): MaldivesSeason {
+  // 5月～11月: 西南季風雨季 (Southwest Monsoon / Hulhangu)
+  // 12月～4月: 東北乾季 (Northeast Monsoon / Iruvai)
+  return month1To12 >= 5 && month1To12 <= 11 ? 'southwest_monsoon' : 'northeast_dry';
+}
+
+export function getTimePhase(hours: number): TimePhase {
+  const h = ((hours % 24) + 24) % 24;
+  if (h >= 5.0 && h < 8.0) return 'dawn';
+  if (h >= 8.0 && h < 16.5) return 'day';
+  if (h >= 16.5 && h < 19.0) return 'dusk';
+  return 'night';
+}
+
+export function getSunElevationFromHour(hours: number): number {
+  const h = ((hours % 24) + 24) % 24;
+  // Tropical Maldives (near equator): sunrise ~06:00, zenith ~12:15 (74°), sunset ~18:30
+  if (h >= 5.5 && h <= 18.7) {
+    const t = (h - 5.5) / (18.7 - 5.5);
+    return Math.max(9, Math.sin(t * Math.PI) * 74);
+  }
+  // Nighttime gentle moon elevation for subtle silvery surface & Snell's window sheen
+  return 8;
+}
+
+export function formatHoursToClock(hours: number): string {
+  const wrapped = ((hours % 24) + 24) % 24;
+  const hh = Math.floor(wrapped);
+  const mm = Math.floor((wrapped - hh) * 60);
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export function createInitialOceanParams(): OceanParams {
+  const now = new Date();
+  const season = getSeasonFromMonth(now.getMonth() + 1);
+  const hours = now.getHours() + now.getMinutes() / 60;
+  const phase = getTimePhase(hours);
+  const isDry = season === 'northeast_dry';
+
+  return {
+    waveStrength: isDry ? 0.58 : 0.92,
+    sunElevation: getSunElevationFromHour(hours),
+    waterClarity: isDry ? 0.88 : 0.66,
+    causticsIntensity: phase === 'night' ? 0.35 : 1.08,
+    diveTorchOn: phase === 'night',
+    audioEnabled: false,
+    season,
+    useLocalTime: true,
+    timeOfDayHours: hours,
+  };
+}
