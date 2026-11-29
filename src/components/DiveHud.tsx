@@ -67,12 +67,14 @@ interface DiveHudProps {
 type DockTab = 'log' | 'ocean' | 'dive' | 'engine';
 
 const CAMERA_PRESETS: { id: CameraPreset; label: string }[] = [
-  { id: 'scuba', label: '自由潛游' },
+  { id: 'scuba', label: '淺礁花園' },
   { id: 'boat', label: '駕船巡航' },
-  { id: 'surface', label: '海面觀察' },
-  { id: 'reef', label: '珊瑚礁園' },
-  { id: 'wreck', label: '沉船探險' },
-  { id: 'manta', label: '鬼蝠魟跟拍' },
+  { id: 'overwater', label: '水上屋礁湖' },
+  { id: 'cleaning', label: '鬼蝠魟清潔站' },
+  { id: 'bluehole', label: '深藍洞窟' },
+  { id: 'dropoff', label: '深藍斷崖' },
+  { id: 'wreck', label: '深海沉船' },
+  { id: 'surface', label: '海面全景' },
 ];
 
 const TIME_PRESETS: { label: string; hours: number; phase: TimePhase }[] = [
@@ -706,8 +708,8 @@ export const DiveHud: React.FC<DiveHudProps> = ({
                   </div>
                 </div>
 
-                {/* Time & Ocean Sliders */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+                {/* Time, Ocean & Wildlife Sliders */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                   <label className="flex flex-col gap-1">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-slate-300 flex items-center gap-1">
@@ -790,6 +792,26 @@ export const DiveHud: React.FC<DiveHudProps> = ({
                       value={params.causticsIntensity}
                       onChange={(e) =>
                         onUpdateParams({ causticsIntensity: parseFloat(e.target.value) })
+                      }
+                      className="dive-slider w-full"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-300">生態活躍度</span>
+                      <span className="font-mono-tabular text-teal-300">
+                        {Math.round(params.wildlifeActivity * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={1.6}
+                      step={0.05}
+                      value={params.wildlifeActivity}
+                      onChange={(e) =>
+                        onUpdateParams({ wildlifeActivity: parseFloat(e.target.value) })
                       }
                       className="dive-slider w-full"
                     />

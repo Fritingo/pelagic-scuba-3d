@@ -26,6 +26,18 @@ export function getSeabedHeight(x: number, z: number): number {
   const backShoal =
     Math.exp(-((z - 32) * (z - 32) * 0.004)) * 2.8;
 
+  // Shallow white-sand turquoise lagoon shoal beneath the Maldives Overwater Villa (20.5, 16.5)
+  const villaSandbar =
+    Math.exp(-((x - 20.5) * (x - 20.5) * 0.007 + (z - 16.5) * (z - 16.5) * 0.007)) * 4.2;
+
+  // Dramatic sunken Blue Hole cavern depression around (-20.5, -15.5)
+  const blueHolePit =
+    Math.exp(-((x + 20.5) * (x + 20.5) * 0.018 + (z + 15.5) * (z + 15.5) * 0.018)) * -4.8;
+
+  // Elevated coral terrace for Hanifaru Manta Cleaning Station around (14.5, -4.5)
+  const cleaningTerrace =
+    Math.exp(-((x - 14.5) * (x - 14.5) * 0.014 + (z + 4.5) * (z + 4.5) * 0.014)) * 1.8;
+
   // Deep sandy cradle where the sunken boat rests around (6, -30)
   const wreckBasin =
     Math.exp(-((x - 6) * (x - 6) * 0.012 + (z + 30) * (z + 30) * 0.012)) * -1.4;
@@ -41,7 +53,17 @@ export function getSeabedHeight(x: number, z: number): number {
   const radialDist = Math.sqrt(x * x + z * z);
   const outerShelf = Math.max(0, radialDist - 52) * 0.14;
 
-  y += leftRidge + rightRidge + centralPatch + backShoal + wreckBasin + dunes - outerShelf;
+  y +=
+    leftRidge +
+    rightRidge +
+    centralPatch +
+    backShoal +
+    villaSandbar +
+    blueHolePit +
+    cleaningTerrace +
+    wreckBasin +
+    dunes -
+    outerShelf;
 
   // Guarantee water clearance everywhere (at least 2.2m below surface)
   return Math.min(-2.2, y);

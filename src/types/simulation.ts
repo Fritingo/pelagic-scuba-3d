@@ -9,6 +9,10 @@ export type TimePhase = 'dawn' | 'day' | 'dusk' | 'night';
 export type CameraPreset =
   | 'scuba'
   | 'boat'
+  | 'overwater'
+  | 'cleaning'
+  | 'bluehole'
+  | 'dropoff'
   | 'surface'
   | 'reef'
   | 'wreck'
@@ -19,11 +23,24 @@ export interface OceanParams {
   sunElevation: number; // 6 to 78 degrees
   waterClarity: number; // 0.25 to 1.0
   causticsIntensity: number; // 0.0 to 1.5
+  wildlifeActivity: number; // 0.4 to 1.6 (behavior dynamism)
   diveTorchOn: boolean;
   audioEnabled: boolean;
   season: MaldivesSeason;
   useLocalTime: boolean;
   timeOfDayHours: number; // 0.0 to 23.99
+}
+
+export interface WildlifeDynamics {
+  /** Periodic ocean tidal current surge (0.65..1.45), nudges shark burst/patrol rhythms */
+  currentSurge: number;
+  /** 0 = diver rushing fast, 1 = calm hovering (encourages cleaning hover & curious approaches) */
+  diverCalmness: number;
+  /** User-configurable overall behavioral dynamism (0.4..1.6) */
+  activityLevel: number;
+  /** World-space Hanifaru cleaning station bommie center */
+  cleaningStationX: number;
+  cleaningStationZ: number;
 }
 
 export interface EngineCapabilities {
@@ -115,6 +132,7 @@ export function createInitialOceanParams(): OceanParams {
     sunElevation: getSunElevationFromHour(hours),
     waterClarity: isDry ? 0.88 : 0.66,
     causticsIntensity: phase === 'night' ? 0.35 : 1.08,
+    wildlifeActivity: 1.0,
     diveTorchOn: phase === 'night',
     audioEnabled: false,
     season,

@@ -6,6 +6,11 @@ import { CpuWaterEngine } from './cpuWaterEngine';
 import { createOceanMaterialSet, type OceanMaterialSet } from './oceanShaders';
 import { buildMarineEcosystem, type EcosystemHandle } from './ecosystem';
 import { buildMaldivesDiveBoat, type BoatControlInput, type DiveBoatHandle } from './diveBoat';
+import {
+  buildMaldivesLandmarks,
+  CLEANING_STATION_POS,
+  type MaldivesLandmarksHandle,
+} from './maldivesLandmarks';
 import { UnderwaterAudioEngine } from './audio';
 import {
   formatHoursToClock,
@@ -17,6 +22,7 @@ import {
   type EngineCapabilities,
   type OceanParams,
   type QualityPreset,
+  type WildlifeDynamics,
 } from '../types/simulation';
 
 // Scratch vectors for zero-GC per-frame updates
@@ -123,7 +129,15 @@ export class OceanSceneController {
   private audio = new UnderwaterAudioEngine();
   private materials: OceanMaterialSet | null = null;
   private ecosystem: EcosystemHandle | null = null;
+  private landmarks: MaldivesLandmarksHandle | null = null;
   private diveBoat: DiveBoatHandle | null = null;
+  private wildlifeDynamics: WildlifeDynamics = {
+    currentSurge: 1.0,
+    diverCalmness: 0.9,
+    activityLevel: 1.0,
+    cleaningStationX: CLEANING_STATION_POS.x,
+    cleaningStationZ: CLEANING_STATION_POS.z,
+  };
   private boatControlScratch: BoatControlInput = { throttle: 0, steer: 0 };
   private boatCamAzimuth = 0.34;
   private targetBoatCamAzimuth = 0.34;
@@ -285,6 +299,30 @@ export class OceanSceneController {
       this.transitionGoalPos.set(-3.2, -13.6, -21.5);
       this.transitionGoalYaw = -0.68;
       this.transitionGoalPitch = -0.14;
+      this.transitionActive = true;
+    } else if (preset === 'overwater') {
+      // Sunlit shallow turquoise lagoon gazing up through wooden stilts at the Maldives Overwater Bungalow
+      this.transitionGoalPos.set(14.2, -2.1, 23.6);
+      this.transitionGoalYaw = -0.72;
+      this.transitionGoalPitch = 0.24;
+      this.transitionActive = true;
+    } else if (preset === 'cleaning') {
+      // Hanifaru Manta Cleaning Station Coral Bommie with orbiting cleaner wrasse & hovering manta rays
+      this.transitionGoalPos.set(7.8, -4.5, 2.2);
+      this.transitionGoalYaw = -0.785;
+      this.transitionGoalPitch = 0.03;
+      this.transitionActive = true;
+    } else if (preset === 'bluehole') {
+      // Swim-through viewpoint entering the Maldives Blue Hole Cavern & vertical skylight sunbeam
+      this.transitionGoalPos.set(-13.0, -8.5, -8.5);
+      this.transitionGoalYaw = 0.82;
+      this.transitionGoalPitch = -0.1;
+      this.transitionActive = true;
+    } else if (preset === 'dropoff') {
+      // Dramatic Rasdhoo Deep Blue Drop-Off Wall draped in giant gorgonian sea fans
+      this.transitionGoalPos.set(-6.8, -11.2, -21.8);
+      this.transitionGoalYaw = 0.66;
+      this.transitionGoalPitch = -0.07;
       this.transitionActive = true;
     } else if (preset === 'manta') {
       // Live dynamic chase camera gliding alongside the Maldives Reef Manta Ray
@@ -647,7 +685,12 @@ export class OceanSceneController {
     scene.add(eco.root);
     this.ecosystem = eco;
 
-    // 5. Controllable Buoyant Maldives Dive Dhoni (two-way PDE water wake interaction!)
+    // 5. Iconic Maldives Dive Landmarks (Overwater Villa, Cleaning Station, Blue Hole, Rasdhoo Drop-Off)
+    const landmarks = buildMaldivesLandmarks(maxAniso, mats.godRayMaterial);
+    scene.add(landmarks.group);
+    this.landmarks = landmarks;
+
+    // 6. Controllable Buoyant Maldives Dive Dhoni (two-way PDE water wake interaction!)
     const boat = buildMaldivesDiveBoat(maxAniso);
     scene.add(boat.group);
     this.diveBoat = boat;
@@ -790,17 +833,41 @@ export class OceanSceneController {
       this.waterEngine.updateCpuCaustics(this.elapsed, this.params.waveStrength, _sunDir);
     }
 
-    // 4. Update Maldives Marine Ecosystem FIRST so target tracking has zero 1-frame lag and instant season/time visibility!
+    // 4. Finely modulate stochastic wildlife dynamics (ocean surge pulse, diver calmness & user activity level)
+    const surgeOsc =
+      Math.sin(this.elapsed * 0.14) * 0.16 + Math.sin(this.elapsed * 0.37 + 1.4) * 0.08;
+    const seasonSurgeBias = isDry ? 0.1 : -0.02;
+    const targetSurge = THREE.MathUtils.clamp(
+      0.88 + this.params.waveStrength * 0.24 + seasonSurgeBias + surgeOsc,
+      0.68,
+      1.45
+    );
+    const diverSpeed = this.diverVel.length();
+    const targetCalmness = THREE.MathUtils.clamp(1.0 - diverSpeed / 5.2, 0.12, 1.0);
+    const dynDamp = 1 - Math.exp(-1.8 * dt);
+    this.wildlifeDynamics.currentSurge +=
+      (targetSurge - this.wildlifeDynamics.currentSurge) * dynDamp;
+    this.wildlifeDynamics.diverCalmness +=
+      (targetCalmness - this.wildlifeDynamics.diverCalmness) * dynDamp;
+    this.wildlifeDynamics.activityLevel = this.params.wildlifeActivity;
+    this.wildlifeDynamics.cleaningStationX = CLEANING_STATION_POS.x;
+    this.wildlifeDynamics.cleaningStationZ = CLEANING_STATION_POS.z;
+
+    // Update Maldives Landmarks (cleaner wrasse at cleaning station + villa lanterns at dusk/night)
+    this.landmarks?.update(dt, this.elapsed, timePhase);
+
+    // 5. Update Maldives Marine Ecosystem FIRST so target tracking has zero 1-frame lag and instant season/time visibility!
     const nearbySpecies = this.ecosystem.update(
       dt,
       this.elapsed,
       this.camera.position,
       _sunDir,
       this.params.season,
-      timePhase
+      timePhase,
+      this.wildlifeDynamics
     );
 
-    // 5. Update Camera / Diver Kinematics with silky exponential damping
+    // 6. Update Camera / Diver Kinematics with silky exponential damping
     this.updateCameraKinematics(dt);
 
     // 6. Determine underwater state against actual undulating wave surface
@@ -1319,6 +1386,8 @@ export class OceanSceneController {
     }
     this.ecosystem?.dispose();
     this.ecosystem = null;
+    this.landmarks?.dispose();
+    this.landmarks = null;
     this.diveBoat?.dispose();
     this.diveBoat = null;
     this.materials?.dispose();

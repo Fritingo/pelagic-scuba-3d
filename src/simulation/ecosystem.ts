@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import type { MaldivesSeason, MarineSpeciesEntry, TimePhase } from '../types/simulation';
+import type {
+  MaldivesSeason,
+  MarineSpeciesEntry,
+  TimePhase,
+  WildlifeDynamics,
+} from '../types/simulation';
 import {
   getSeabedHeight,
   createBrainCoralTextures,
@@ -134,7 +139,8 @@ export interface EcosystemHandle {
     diverPos: THREE.Vector3,
     sunDir: THREE.Vector3,
     season: MaldivesSeason,
-    timePhase: TimePhase
+    timePhase: TimePhase,
+    dynamics: WildlifeDynamics
   ) => string | null;
   dispose: () => void;
 }
@@ -1116,9 +1122,139 @@ export function buildMarineEcosystem(
     diverBubbleCursor = 85 + ((diverBubbleCursor - 85 + burst) % (bubbleCount - 85));
   };
 
-  // Track active seasonal/time states for the 12 Maldives species + Shipwreck
+  // Track active seasonal/time states + stochastic per-species behavior state machines
   let currentSeason: MaldivesSeason = 'northeast_dry';
   let currentPhase: TimePhase = 'day';
+
+  type MantaMode = 'cleaning_hover' | 'barrel_feeding' | 'reef_glide';
+  type SharkRhythm = 'glide' | 'cruise' | 'burst' | 'curious_pass';
+  type TurtleMode = 'cruising' | 'grazing' | 'surfacing';
+
+  interface MantaBehaviorState {
+    mode: MantaMode;
+    timer: number;
+    u: number;
+    wingPhase: number;
+    cleanWeight: number;
+    barrelWeight: number;
+    barrelRoll: number;
+    pace: number;
+    cleanAngle: number;
+  }
+
+  interface SharkRhythmState {
+    mode: SharkRhythm;
+    timer: number;
+    u: number;
+    tailPhase: number;
+    pace: number;
+    tailFreqMul: number;
+    tailAmpMul: number;
+    curiousWeight: number;
+    stirActive: boolean;
+    stirTimer: number;
+    stirWeight: number;
+  }
+
+  interface TurtleBehaviorState {
+    mode: TurtleMode;
+    timer: number;
+    u: number;
+    strokePhase: number;
+    pace: number;
+    surfaceWeight: number;
+    grazeWeight: number;
+  }
+
+  const mantaBehaviors: MantaBehaviorState[] = mantas.map((m, idx) => ({
+    mode: idx === 0 ? 'cleaning_hover' : idx === 1 ? 'reef_glide' : 'barrel_feeding',
+    timer: 11 + idx * 5.5,
+    u: m.phase,
+    wingPhase: m.phase,
+    cleanWeight: idx === 0 ? 1 : 0,
+    barrelWeight: idx === 2 ? 1 : 0,
+    barrelRoll: 0,
+    pace: idx === 0 ? 0.72 : 1.0,
+    cleanAngle: idx * 2.1,
+  }));
+
+  const createSharkState = (phase: number, initialMode: SharkRhythm, timerOffset: number): SharkRhythmState => ({
+    mode: initialMode,
+    timer: 7 + timerOffset,
+    u: phase,
+    tailPhase: phase,
+    pace: 1.0,
+    tailFreqMul: 1.0,
+    tailAmpMul: 1.0,
+    curiousWeight: 0,
+    stirActive: false,
+    stirTimer: 14 + timerOffset * 2.2,
+    stirWeight: 0,
+  });
+
+  const whaleState = createSharkState(0.0, 'cruise', 4.5);
+  const greyStates = greySharks.map((s, idx) =>
+    createSharkState(s.phase * 0.45, idx === 0 ? 'cruise' : idx === 1 ? 'glide' : 'burst', idx * 3.1)
+  );
+  const whitetipStates = whitetipSharks.map((s, idx) =>
+    createSharkState(s.phase, idx === 0 ? 'cruise' : 'glide', idx * 4.0)
+  );
+  const blacktipState = createSharkState(1.2, 'cruise', 2.4);
+  const nurseStates = nurseSharks.map((s, idx) =>
+    createSharkState(s.phase, idx === 0 ? 'glide' : 'cruise', idx * 5.2)
+  );
+  const hammerStates = hammerheads.map((s, idx) =>
+    createSharkState(s.phase * 0.5, idx === 0 ? 'cruise' : 'glide', idx * 3.8)
+  );
+
+  const eagleState = {
+    mode: 'formation_beat' as 'formation_beat' | 'soar_glide',
+    timer: 10.5,
+    u: 0,
+    flapPhase: 0,
+    pace: 1.0,
+    soarWeight: 0,
+  };
+
+  const turtleStates: TurtleBehaviorState[] = [hawksbillTurtle, greenTurtle].map((tr, idx) => ({
+    mode: idx === 0 ? 'grazing' : 'cruising',
+    timer: 11 + idx * 6.0,
+    u: tr.phase,
+    strokePhase: tr.phase,
+    pace: idx === 0 ? 0.55 : 1.0,
+    surfaceWeight: 0,
+    grazeWeight: idx === 0 ? 1 : 0,
+  }));
+
+  const wrasseState = {
+    mode: 'patrol' as 'patrol' | 'hover_inspect',
+    timer: 9.5,
+    u: 0.6,
+    finPhase: 0.6,
+    pace: 1.0,
+  };
+
+  const blueRayState = {
+    mode: 'glide' as 'glide' | 'sand_pause',
+    timer: 11.0,
+    u: 0.9,
+    discPhase: 0.9,
+    pace: 1.0,
+    pauseWeight: 0,
+  };
+
+  const sharkRhythmLabel = (mode: SharkRhythm): string => {
+    switch (mode) {
+      case 'glide':
+        return '慢速滑行省力';
+      case 'burst':
+        return '加速衝刺頂流';
+      case 'curious_pass':
+        return '好奇繞行偵察';
+      default:
+        return '穩定巡航';
+    }
+  };
 
   interface MaldivesCatalogDef {
     id: string;
@@ -1150,14 +1286,27 @@ export function buildMarineEcosystem(
       radius: 6.4,
       getState: (s, p) => {
         if (p === 'night') return { activeNow: false, behavior: '離岸深海休棲', abundanceCount: 0 };
-        if (s === 'southwest_monsoon') {
-          return {
-            activeNow: true,
-            behavior: p === 'day' ? '清潔站盤旋濾食（3隻）' : '表層浮游生物濾食（2隻）',
-            abundanceCount: p === 'day' ? 3 : 2,
-          };
-        }
-        return { activeNow: p === 'day' || p === 'dawn', behavior: '外礁單隻巡游', abundanceCount: p === 'day' || p === 'dawn' ? 1 : 0 };
+        const count =
+          s === 'southwest_monsoon'
+            ? p === 'day'
+              ? 3
+              : 2
+            : p === 'day' || p === 'dawn'
+              ? 1
+              : 0;
+        if (count === 0) return { activeNow: false, behavior: '外海游離巡弋', abundanceCount: 0 };
+        const leadMode = mantaBehaviors[0].mode;
+        const modeText =
+          leadMode === 'cleaning_hover'
+            ? '清潔站盤旋清理'
+            : leadMode === 'barrel_feeding'
+              ? '表層翻滾濾食'
+              : '環礁滑翔巡游';
+        return {
+          activeNow: true,
+          behavior: count > 1 ? `${modeText}（${count}隻）` : modeText,
+          abundanceCount: count,
+        };
       },
       getPos: (o) => o.copy(mantas[0].group.position),
       getDir: (o) => mantas[0].group.getWorldDirection(o),
@@ -1173,10 +1322,17 @@ export function buildMarineEcosystem(
       radius: 9.8,
       getState: (s, p) => {
         if (p === 'night') return { activeNow: false, behavior: '深海潛游（夜間隱沒）', abundanceCount: 0 };
-        if (s === 'southwest_monsoon') {
-          return { activeNow: true, behavior: '表層濾食巡游', abundanceCount: 1 };
-        }
-        return { activeNow: p === 'day', behavior: p === 'day' ? '外海緩慢巡游' : '外海深層巡弋', abundanceCount: p === 'day' ? 1 : 0 };
+        const active = s === 'southwest_monsoon' || p === 'day';
+        if (!active) return { activeNow: false, behavior: '外海深層巡弋', abundanceCount: 0 };
+        const text =
+          whaleState.mode === 'burst'
+            ? '表層加速濾食推進'
+            : whaleState.mode === 'glide'
+              ? '順流緩慢滑行濾食'
+              : whaleState.mode === 'curious_pass'
+                ? '貼近礁緣好奇巡游'
+                : '表層穩定濾食巡游';
+        return { activeNow: true, behavior: text, abundanceCount: 1 };
       },
       getPos: (o) => o.copy(whaleShark.group.position),
       getDir: (o) => whaleShark.group.getWorldDirection(o),
@@ -1192,14 +1348,11 @@ export function buildMarineEcosystem(
       radius: 6.4,
       getState: (s, p) => {
         const count = s === 'northeast_dry' ? 3 : 1;
+        const rhythm = sharkRhythmLabel(greyStates[0].mode);
+        const prefix = s === 'northeast_dry' ? (p === 'night' ? '水道夜巡' : '水道') : '外礁';
         return {
           activeNow: true,
-          behavior:
-            s === 'northeast_dry'
-              ? p === 'night'
-                ? '水道夜巡警戒（3隻）'
-                : '水道頂流成群巡游（3隻）'
-              : '外礁斜坡巡游',
+          behavior: count > 1 ? `${prefix}${rhythm}（${count}隻）` : `${prefix}${rhythm}`,
           abundanceCount: count,
         };
       },
@@ -1217,9 +1370,17 @@ export function buildMarineEcosystem(
       radius: 5.2,
       getState: (_s, p) => {
         const hunting = p === 'night' || p === 'dusk';
+        if (hunting) {
+          return {
+            activeNow: true,
+            behavior: `礁盤${sharkRhythmLabel(whitetipStates[0].mode)}獵食（2隻）`,
+            abundanceCount: 2,
+          };
+        }
+        const anyStirring = whitetipStates[0].stirActive || whitetipStates[1].stirActive;
         return {
           activeNow: true,
-          behavior: hunting ? '礁盤穿梭活躍獵食（2隻）' : '白沙地靜止休息（2隻）',
+          behavior: anyStirring ? '沙地甦醒短程巡視（2隻）' : '白沙地靜止休息（2隻）',
           abundanceCount: 2,
         };
       },
@@ -1237,7 +1398,7 @@ export function buildMarineEcosystem(
       radius: 5.0,
       getState: (_s, p) => ({
         activeNow: p !== 'night',
-        behavior: p === 'night' ? '淺灘外緣退棲' : '淺潟湖礁坪巡游',
+        behavior: p === 'night' ? '淺灘外緣退棲' : `淺潟湖${sharkRhythmLabel(blacktipState.mode)}`,
         abundanceCount: p === 'night' ? 0 : 1,
       }),
       getPos: (o) => o.copy(blacktipShark.group.position),
@@ -1255,9 +1416,10 @@ export function buildMarineEcosystem(
       getState: (s, p) => {
         if (p === 'night') return { activeNow: false, behavior: '深沙區夜間棲息', abundanceCount: 0 };
         const count = s === 'northeast_dry' ? 3 : 1;
+        const motion = eagleState.mode === 'soar_glide' ? '乘流展翼滑翔' : '同步拍翼編隊飛行';
         return {
           activeNow: true,
-          behavior: s === 'northeast_dry' ? '強流 V 字編隊飛行（3隻）' : '水道中層巡游',
+          behavior: count > 1 ? `${motion}（${count}隻）` : motion,
           abundanceCount: count,
         };
       },
@@ -1273,11 +1435,20 @@ export function buildMarineEcosystem(
       scheduleHint: '全年可見（白天珊瑚礁壁覓食）',
       bioSummary: '鷹喙狀尖嘴與鮮豔玳瑁紋背甲，主食海綿與軟珊瑚，對潛水員較不畏懼。',
       radius: 4.2,
-      getState: (_s, p) => ({
-        activeNow: true,
-        behavior: p === 'night' ? '珊瑚礁壁凹處睡眠' : '珊瑚礁壁啃食海綿',
-        abundanceCount: 1,
-      }),
+      getState: (_s, p) => {
+        if (p === 'night') return { activeNow: true, behavior: '珊瑚礁壁凹處睡眠', abundanceCount: 1 };
+        const tm = turtleStates[0].mode;
+        return {
+          activeNow: true,
+          behavior:
+            tm === 'surfacing'
+              ? '上浮水面換氣'
+              : tm === 'grazing'
+                ? '低頭啃食海綿與軟珊瑚'
+                : '珊瑚礁壁悠閒巡游',
+          abundanceCount: 1,
+        };
+      },
       getPos: (o) => o.copy(hawksbillTurtle.group.position),
       getDir: (o) => hawksbillTurtle.group.getWorldDirection(o),
     },
@@ -1290,11 +1461,20 @@ export function buildMarineEcosystem(
       scheduleHint: '全年可見（白天海草床與礁區）',
       bioSummary: '體型較玳瑁圓潤大型，以海草與藻類為主食，常在平緩礁石休息或緩慢游動。',
       radius: 4.4,
-      getState: (_s, p) => ({
-        activeNow: true,
-        behavior: p === 'night' ? '平緩礁石靜臥休息' : '海草床緩慢覓食',
-        abundanceCount: 1,
-      }),
+      getState: (_s, p) => {
+        if (p === 'night') return { activeNow: true, behavior: '平緩礁石靜臥休息', abundanceCount: 1 };
+        const tm = turtleStates[1].mode;
+        return {
+          activeNow: true,
+          behavior:
+            tm === 'surfacing'
+              ? '上浮水面換氣'
+              : tm === 'grazing'
+                ? '海草床緩慢啃食藻類'
+                : '潟湖平緩滑行巡游',
+          abundanceCount: 1,
+        };
+      },
       getPos: (o) => o.copy(greenTurtle.group.position),
       getDir: (o) => greenTurtle.group.getWorldDirection(o),
     },
@@ -1309,7 +1489,12 @@ export function buildMarineEcosystem(
       radius: 4.8,
       getState: (_s, p) => ({
         activeNow: p !== 'night',
-        behavior: p === 'night' ? '礁洞內夜間躲藏' : '水道口頂流巡邏',
+        behavior:
+          p === 'night'
+            ? '礁洞內夜間躲藏'
+            : wrasseState.mode === 'hover_inspect'
+              ? '定點懸停觀察礁壁'
+              : '水道口頂流巡邏',
         abundanceCount: p === 'night' ? 0 : 1,
       }),
       getPos: (o) => o.copy(napoleonWrasse.group.position),
@@ -1326,9 +1511,17 @@ export function buildMarineEcosystem(
       radius: 5.5,
       getState: (_s, p) => {
         const activeHunt = p === 'dusk' || p === 'night';
+        if (activeHunt) {
+          return {
+            activeNow: true,
+            behavior: `夜潛${sharkRhythmLabel(nurseStates[0].mode)}覓食（2隻）`,
+            abundanceCount: 2,
+          };
+        }
+        const anyStir = nurseStates[0].stirActive || nurseStates[1].stirActive;
         return {
           activeNow: true,
-          behavior: activeHunt ? '黃昏／夜潛活躍覓食（2隻）' : '礁岩縫隙溫馴午睡（2隻）',
+          behavior: anyStir ? '礁縫短暫起游巡視（2隻）' : '礁岩縫隙溫馴午睡（2隻）',
           abundanceCount: 2,
         };
       },
@@ -1348,7 +1541,9 @@ export function buildMarineEcosystem(
         const present = s === 'northeast_dry' && p === 'dawn';
         return {
           activeNow: present,
-          behavior: present ? '清晨深藍懸崖上浮（2隻）' : '潛居深海（乾季清晨可見）',
+          behavior: present
+            ? `斷崖清晨${sharkRhythmLabel(hammerStates[0].mode)}（2隻）`
+            : '潛居深海（乾季清晨可見）',
           abundanceCount: present ? 2 : 0,
         };
       },
@@ -1366,7 +1561,12 @@ export function buildMarineEcosystem(
       radius: 3.8,
       getState: (_s, p) => ({
         activeNow: p !== 'night',
-        behavior: p === 'night' ? '珊瑚岩下隱蔽' : '礁沙交界貼地滑行',
+        behavior:
+          p === 'night'
+            ? '珊瑚岩下隱蔽'
+            : blueRayState.mode === 'sand_pause'
+              ? '白沙地伏地歇息'
+              : '礁沙交界貼地滑行',
         abundanceCount: p === 'night' ? 0 : 1,
       }),
       getPos: (o) => o.copy(bluespottedRay.group.position),
@@ -1387,14 +1587,96 @@ export function buildMarineEcosystem(
     },
   ];
 
-  // --- Per-Frame Kinematics & Seasonal/Diurnal Wildlife Simulation ---
+  // Helper to step per-shark stochastic swimming rhythm smoothly (zero position teleport!)
+  const stepSharkRhythm = (
+    st: SharkRhythmState,
+    safeDt: number,
+    dynamics: WildlifeDynamics,
+    curiousBias: number
+  ) => {
+    const activity = THREE.MathUtils.clamp(dynamics.activityLevel, 0.4, 1.6);
+    st.timer -= safeDt * (0.75 + activity * 0.45);
+    if (st.timer <= 0) {
+      const r = Math.random();
+      const burstChance = THREE.MathUtils.clamp(
+        0.16 + (dynamics.currentSurge - 0.85) * 0.28 + (activity - 1.0) * 0.14,
+        0.08,
+        0.42
+      );
+      const curiousChance = curiousBias * (0.65 + dynamics.diverCalmness * 0.55);
+      if (r < burstChance) {
+        st.mode = 'burst';
+        st.timer = 4.2 + Math.random() * 4.5;
+      } else if (r < burstChance + curiousChance) {
+        st.mode = 'curious_pass';
+        st.timer = 7.5 + Math.random() * 6.0;
+      } else if (r < burstChance + curiousChance + 0.34) {
+        st.mode = 'glide';
+        st.timer = 6.5 + Math.random() * 6.5;
+      } else {
+        st.mode = 'cruise';
+        st.timer = 8.0 + Math.random() * 7.5;
+      }
+    }
+
+    const targetPace =
+      (st.mode === 'burst'
+        ? 1.62
+        : st.mode === 'glide'
+          ? 0.56
+          : st.mode === 'curious_pass'
+            ? 0.88
+            : 1.0) *
+      (0.75 + 0.25 * dynamics.currentSurge) *
+      (0.7 + 0.3 * activity);
+
+    const targetTailFreq =
+      st.mode === 'burst'
+        ? 1.58
+        : st.mode === 'glide'
+          ? 0.46
+          : st.mode === 'curious_pass'
+            ? 0.92
+            : 1.0;
+
+    const targetTailAmp =
+      st.mode === 'burst' ? 1.32 : st.mode === 'glide' ? 0.48 : 1.0;
+
+    const blend = 1 - Math.exp(-2.1 * safeDt);
+    st.pace += (targetPace - st.pace) * blend;
+    st.tailFreqMul += (targetTailFreq - st.tailFreqMul) * blend;
+    st.tailAmpMul += (targetTailAmp - st.tailAmpMul) * blend;
+    st.curiousWeight += ((st.mode === 'curious_pass' ? 1 : 0) - st.curiousWeight) * (1 - Math.exp(-1.1 * safeDt));
+  };
+
+  // Gently curve a cruising shark slightly closer to the diver during 'curious_pass' while keeping >= 5.8m clearance
+  const applyCuriousDetour = (
+    baseX: number,
+    baseY: number,
+    baseZ: number,
+    diverPos: THREE.Vector3,
+    weight: number,
+    out: THREE.Vector3
+  ) => {
+    out.set(baseX, baseY, baseZ);
+    if (weight < 0.01) return;
+    _vecC.set(diverPos.x - baseX, (Math.min(-2.2, diverPos.y) - baseY) * 0.45, diverPos.z - baseZ);
+    const dist = _vecC.length();
+    if (dist > 6.5 && dist < 34) {
+      const pull = Math.min(3.8, (dist - 6.0) * 0.32) * weight;
+      out.addScaledVector(_vecC.normalize(), pull);
+    }
+  };
+
+  // --- Per-Frame Kinematics & Stochastic Wildlife Simulation modulated by OceanSceneController ---
   const update = (
     dt: number,
     elapsed: number,
     diverPos: THREE.Vector3,
     sunDir: THREE.Vector3,
     season: MaldivesSeason,
-    timePhase: TimePhase
+    timePhase: TimePhase,
+    dynamics: WildlifeDynamics
   ): string | null => {
     const safeDt = Math.min(dt, 0.05);
     currentSeason = season;
@@ -1404,105 +1686,227 @@ export function buildMarineEcosystem(
     const isNight = timePhase === 'night';
     const isDuskOrNight = timePhase === 'dusk' || timePhase === 'night';
     const isDawn = timePhase === 'dawn';
+    const activity = THREE.MathUtils.clamp(dynamics.activityLevel, 0.4, 1.6);
+    const surge = THREE.MathUtils.clamp(dynamics.currentSurge, 0.65, 1.5);
 
     // Adjust plankton marine snow visibility for Southwest Monsoon (5–11月 plankton bloom!)
     snowMat.opacity = isDry ? 0.34 : 0.72;
     snowMat.size = isDry ? 0.13 : 0.21;
     snowMat.color.setHex(isDry ? 0xc2f0ff : 0xbcf7df);
 
-    // 1. Reef Manta Rays (Mobula alfredi): 3 flocking in SW Monsoon day, 1 solo in Dry day, hidden at night
+    // 1. Reef Manta Rays (Mobula alfredi): Stochastic switching between Cleaning Station Hover, Barrel-Roll Feeding & Reef Glide!
     const activeMantas = isNight ? 0 : isDry ? (timePhase === 'dusk' ? 0 : 1) : timePhase === 'day' ? 3 : 2;
+    const mantaDamp = 1 - Math.exp(-1.15 * safeDt);
     for (let i = 0; i < mantas.length; i++) {
       const m = mantas[i];
+      const st = mantaBehaviors[i];
       m.group.visible = i < activeMantas;
       if (!m.group.visible) continue;
 
-      const t = elapsed * m.speed + m.phase;
-      const x = Math.sin(t) * m.orbitRadiusX;
-      const z = Math.sin(t * 2.0) * 0.5 * m.orbitRadiusZ - 5.5;
-      const y = m.centerY + Math.sin(t * 1.6) * 1.1;
+      st.timer -= safeDt * (0.75 + activity * 0.35);
+      if (st.timer <= 0) {
+        const roll = Math.random();
+        const cleanProb =
+          (dynamics.diverCalmness > 0.5 ? 0.46 : 0.28) + (isDry ? -0.05 : 0.08);
+        const barrelProb = isDry ? 0.16 : 0.34;
+        if (roll < cleanProb) {
+          st.mode = 'cleaning_hover';
+          st.timer = 14.0 + Math.random() * 10.0;
+        } else if (roll < cleanProb + barrelProb) {
+          st.mode = 'barrel_feeding';
+          st.timer = 10.0 + Math.random() * 7.5;
+        } else {
+          st.mode = 'reef_glide';
+          st.timer = 12.0 + Math.random() * 9.0;
+        }
+      }
 
-      const nt = t + 0.04;
-      _vecA.set(
-        Math.sin(nt) * m.orbitRadiusX,
-        m.centerY + Math.sin(nt * 1.6) * 1.1,
-        Math.sin(nt * 2.0) * 0.5 * m.orbitRadiusZ - 5.5
-      );
-      m.group.position.set(x, y, z);
+      const targetClean = st.mode === 'cleaning_hover' ? 1 : 0;
+      const targetBarrel = st.mode === 'barrel_feeding' ? 1 : 0;
+      st.cleanWeight += (targetClean - st.cleanWeight) * mantaDamp;
+      st.barrelWeight += (targetBarrel - st.barrelWeight) * mantaDamp;
+
+      const targetPace =
+        (st.mode === 'cleaning_hover' ? 0.68 : st.mode === 'barrel_feeding' ? 1.18 : 1.0) *
+        (0.78 + 0.22 * activity);
+      st.pace += (targetPace - st.pace) * (1 - Math.exp(-2.0 * safeDt));
+
+      st.u += m.speed * st.pace * safeDt;
+      st.cleanAngle += (0.36 + i * 0.04) * st.pace * safeDt;
+      if (st.barrelWeight > 0.05) {
+        st.barrelRoll += 0.62 * st.barrelWeight * safeDt;
+      }
+
+      const computeMantaPos = (du: number, dca: number, out: THREE.Vector3) => {
+        const t = st.u + du;
+        // Reef figure-8 patrol path
+        const glideX = Math.sin(t) * m.orbitRadiusX;
+        const glideZ = Math.sin(t * 2.0) * 0.5 * m.orbitRadiusZ - 5.5;
+        const glideY = m.centerY + Math.sin(t * 1.6) * 1.1;
+
+        // Cleaning Station tight circular hover right above the Hanifaru Coral Bommie!
+        const ca = st.cleanAngle + dca;
+        const cleanR = 4.35 + i * 1.15;
+        const cleanX = dynamics.cleaningStationX + Math.cos(ca) * cleanR;
+        const cleanZ = dynamics.cleaningStationZ + Math.sin(ca) * cleanR;
+        const cleanY = -4.15 - i * 0.65 + Math.sin(ca * 2.0) * 0.35;
+
+        // Surface barrel-roll filter feeding swoop
+        const feedY = -2.25 - i * 0.4 + Math.sin(st.barrelRoll + du * 6.0) * 0.95;
+
+        const cw = st.cleanWeight;
+        const bw = st.barrelWeight;
+        const px = THREE.MathUtils.lerp(glideX, cleanX, cw);
+        const pz = THREE.MathUtils.lerp(glideZ, cleanZ, cw);
+        const baseY = THREE.MathUtils.lerp(glideY, cleanY, cw);
+        const py = THREE.MathUtils.lerp(baseY, feedY, bw * (1 - cw * 0.6));
+        out.set(px, py, pz);
+      };
+
+      computeMantaPos(0, 0, _pos);
+      computeMantaPos(0.045, 0.065, _vecA);
+
+      m.group.position.copy(_pos);
       m.group.lookAt(_vecA);
-      m.group.rotateZ(-Math.cos(t * 2.0) * 0.22);
+      // Graceful inward banking at cleaning station + slow pitch/roll swoop when barrel-feeding
+      const bankAngle =
+        -Math.cos(st.u * 2.0) * 0.22 * (1 - st.cleanWeight) +
+        st.cleanWeight * 0.26 +
+        Math.sin(st.barrelRoll) * 0.35 * st.barrelWeight;
+      m.group.rotateZ(bankAngle);
+      if (st.barrelWeight > 0.02) {
+        m.group.rotateX(Math.sin(st.barrelRoll) * 0.42 * st.barrelWeight);
+      } else if (st.cleanWeight > 0.02) {
+        // Gentle nose-up posture presenting gills/belly to cleaner wrasse
+        m.group.rotateX(-0.08 * st.cleanWeight);
+      }
 
-      const beat = elapsed * 2.15 + m.phase;
-      const innerRot = Math.sin(beat) * 0.34;
-      const outerRot = Math.sin(beat - 0.85) * 0.46;
+      const beatRate = (st.mode === 'cleaning_hover' ? 1.55 : st.mode === 'barrel_feeding' ? 2.65 : 2.15) * (0.82 + 0.18 * activity);
+      st.wingPhase += beatRate * safeDt;
+      const ampScale = st.mode === 'cleaning_hover' ? 0.72 : 1.0;
+      const innerRot = Math.sin(st.wingPhase) * 0.34 * ampScale;
+      const outerRot = Math.sin(st.wingPhase - 0.85) * 0.46 * ampScale;
       m.leftInner.rotation.z = -innerRot;
       m.leftOuter.rotation.z = -outerRot;
       m.rightInner.rotation.z = innerRot;
       m.rightOuter.rotation.z = outerRot;
-      m.tail.rotation.x = Math.sin(beat - 1.2) * 0.14;
+      m.tail.rotation.x = Math.sin(st.wingPhase - 1.2) * 0.14;
     }
 
-    // 2. Whale Shark (Rhincodon typus): Slow majestic surface-to-midwater cruise (especially 5–11月 SW Monsoon!)
+    // 2. Whale Shark (Rhincodon typus): Slow majestic cruise with subtle pace & depth modulation
     whaleShark.group.visible = !isNight && (!isDry || timePhase === 'day');
     if (whaleShark.group.visible) {
-      const wt = elapsed * 0.095;
-      const wx = Math.cos(wt) * 23.0 - 2.0;
-      const wz = Math.sin(wt) * 18.0 - 11.0;
-      const wy = (isDry ? -6.4 : -3.8) + Math.sin(wt * 2.0) * 0.85;
-      const wnt = wt + 0.03;
-      whaleShark.group.position.set(wx, wy, wz);
-      _vecA.set(
-        Math.cos(wnt) * 23.0 - 2.0,
-        (isDry ? -6.4 : -3.8) + Math.sin(wnt * 2.0) * 0.85,
-        Math.sin(wnt) * 18.0 - 11.0
+      stepSharkRhythm(whaleState, safeDt, dynamics, 0.22);
+      whaleState.u += 0.092 * whaleState.pace * safeDt;
+      whaleState.tailPhase += 2.2 * whaleState.tailFreqMul * safeDt;
+
+      const wt = whaleState.u;
+      const baseWy = isDry ? -6.4 : -3.8;
+      applyCuriousDetour(
+        Math.cos(wt) * 23.0 - 2.0,
+        baseWy + Math.sin(wt * 2.0) * 0.85,
+        Math.sin(wt) * 18.0 - 11.0,
+        diverPos,
+        whaleState.curiousWeight,
+        _pos
       );
+      const wnt = wt + 0.03;
+      applyCuriousDetour(
+        Math.cos(wnt) * 23.0 - 2.0,
+        baseWy + Math.sin(wnt * 2.0) * 0.85,
+        Math.sin(wnt) * 18.0 - 11.0,
+        diverPos,
+        whaleState.curiousWeight,
+        _vecA
+      );
+      whaleShark.group.position.copy(_pos);
       whaleShark.group.lookAt(_vecA);
-      whaleShark.tailPivot.rotation.y = Math.sin(elapsed * 2.2) * 0.28;
-      whaleShark.group.rotateY(Math.sin(elapsed * 2.2 - 0.5) * 0.04);
+      whaleShark.tailPivot.rotation.y = Math.sin(whaleState.tailPhase) * 0.28 * whaleState.tailAmpMul;
+      whaleShark.group.rotateY(Math.sin(whaleState.tailPhase - 0.5) * 0.04 * whaleState.tailAmpMul);
     }
 
-    // 3. Grey Reef Sharks (Carcharhinus amblyrhynchos): 3 in dry Kandu current, 1 in SW monsoon
+    // 3. Grey Reef Sharks (Carcharhinus amblyrhynchos): Dynamic Kandu channel surge rhythm & curious passes!
     const activeGreys = isDry ? 3 : 1;
     for (let i = 0; i < greySharks.length; i++) {
       const g = greySharks[i];
+      const st = greyStates[i];
       g.group.visible = i < activeGreys;
       if (!g.group.visible) continue;
 
-      const gt = elapsed * 0.28 + g.phase * 0.45;
+      stepSharkRhythm(st, safeDt, dynamics, 0.26);
+      st.u += 0.27 * st.pace * safeDt;
+      st.tailPhase += 5.1 * st.tailFreqMul * safeDt;
+
+      const gt = st.u;
       const offsetR = (i - 1) * 2.6;
-      const gx = Math.cos(gt) * (17.5 + offsetR) + 1.5;
-      const gz = Math.sin(gt) * (11.5 + offsetR * 0.6) - 21.5;
-      const gy = -9.6 - i * 1.1 + Math.sin(gt * 1.7 + i) * 1.1;
+      applyCuriousDetour(
+        Math.cos(gt) * (17.5 + offsetR) + 1.5,
+        -9.6 - i * 1.1 + Math.sin(gt * 1.7 + i) * 1.1,
+        Math.sin(gt) * (11.5 + offsetR * 0.6) - 21.5,
+        diverPos,
+        st.curiousWeight,
+        _pos
+      );
       const gnt = gt + 0.04;
-      g.group.position.set(gx, gy, gz);
-      _vecA.set(
+      applyCuriousDetour(
         Math.cos(gnt) * (17.5 + offsetR) + 1.5,
         -9.6 - i * 1.1 + Math.sin(gnt * 1.7 + i) * 1.1,
-        Math.sin(gnt) * (11.5 + offsetR * 0.6) - 21.5
+        Math.sin(gnt) * (11.5 + offsetR * 0.6) - 21.5,
+        diverPos,
+        st.curiousWeight,
+        _vecA
       );
+      g.group.position.copy(_pos);
       g.group.lookAt(_vecA);
-      g.tailPivot.rotation.y = Math.sin(elapsed * 5.2 + g.phase) * 0.34;
+      g.tailPivot.rotation.y = Math.sin(st.tailPhase) * 0.34 * st.tailAmpMul;
+      g.group.rotateY(Math.sin(st.tailPhase - 0.4) * 0.045 * st.tailAmpMul);
     }
 
-    // 4. Whitetip Reef Sharks (Triaenodon obesus): REST on sand by day, HUNT actively across reef at dusk/night!
+    // 4. Whitetip Reef Sharks (Triaenodon obesus): Active rhythm hunting at dusk/night, resting by day with occasional lazy reef stir!
     for (let i = 0; i < whitetipSharks.length; i++) {
       const wt = whitetipSharks[i];
+      const st = whitetipStates[i];
       wt.group.visible = true;
-      if (isDuskOrNight) {
-        const t = elapsed * 0.44 + wt.phase;
-        const x = Math.sin(t * 1.2) * 12.0 - 2.0;
-        const z = Math.cos(t * 0.9) * 10.5 - 3.0;
-        const floor = getSeabedHeight(x, z);
-        const y = floor + 1.55 + Math.sin(t * 2.2) * 0.5;
-        const nt = t + 0.04;
-        const nx = Math.sin(nt * 1.2) * 12.0 - 2.0;
-        const nz = Math.cos(nt * 0.9) * 10.5 - 3.0;
-        wt.group.position.set(x, y, z);
-        _vecA.set(nx, getSeabedHeight(nx, nz) + 1.55 + Math.sin(nt * 2.2) * 0.5, nz);
-        wt.group.lookAt(_vecA);
-        wt.tailPivot.rotation.y = Math.sin(elapsed * 6.4 + wt.phase) * 0.38;
+
+      if (!isDuskOrNight) {
+        st.stirTimer -= safeDt * (0.7 + activity * 0.4);
+        if (st.stirTimer <= 0) {
+          st.stirActive = !st.stirActive;
+          st.stirTimer = st.stirActive ? 11.0 + Math.random() * 7.0 : 16.0 + Math.random() * 14.0;
+        }
       } else {
-        // Resting calmly on Maldivian white sand during daytime!
+        st.stirActive = false;
+      }
+
+      const swimmingNow = isDuskOrNight || st.stirActive;
+      st.stirWeight += ((swimmingNow ? 1 : 0) - st.stirWeight) * (1 - Math.exp(-1.6 * safeDt));
+
+      if (st.stirWeight > 0.04) {
+        stepSharkRhythm(st, safeDt, dynamics, isDuskOrNight ? 0.24 : 0.12);
+        const paceScale = isDuskOrNight ? 0.43 : 0.26;
+        st.u += paceScale * st.pace * safeDt;
+        st.tailPhase += (isDuskOrNight ? 6.2 : 3.9) * st.tailFreqMul * safeDt;
+
+        const t = st.u;
+        const swimX = Math.sin(t * 1.2) * 11.5 - 2.0;
+        const swimZ = Math.cos(t * 0.9) * 10.0 - 3.0;
+        const swimY = getSeabedHeight(swimX, swimZ) + 1.55 + Math.sin(t * 2.2) * 0.5;
+        const nt = t + 0.04;
+        const nx = Math.sin(nt * 1.2) * 11.5 - 2.0;
+        const nz = Math.cos(nt * 0.9) * 10.0 - 3.0;
+        const ny = getSeabedHeight(nx, nz) + 1.55 + Math.sin(nt * 2.2) * 0.5;
+
+        const spot = whitetipRestSpots[i];
+        _pos.set(
+          THREE.MathUtils.lerp(spot.x, swimX, st.stirWeight),
+          THREE.MathUtils.lerp(spot.y, swimY, st.stirWeight),
+          THREE.MathUtils.lerp(spot.z, swimZ, st.stirWeight)
+        );
+        wt.group.position.copy(_pos);
+        _vecA.set(nx, ny, nz);
+        wt.group.lookAt(_vecA);
+        wt.tailPivot.rotation.y = Math.sin(st.tailPhase) * 0.36 * st.tailAmpMul * st.stirWeight;
+      } else {
         const spot = whitetipRestSpots[i];
         wt.group.position.set(spot.x, spot.y, spot.z);
         wt.group.rotation.set(0.03, 0.75 + i * 0.45, 0);
@@ -1510,37 +1914,62 @@ export function buildMarineEcosystem(
       }
     }
 
-    // 5. Blacktip Reef Shark (Carcharhinus melanopterus): Shallow sunlit lagoon cruiser (day/dawn/dusk)
+    // 5. Blacktip Reef Shark (Carcharhinus melanopterus): Agile shallow lagoon patrol with rhythmic darting bursts!
     blacktipShark.group.visible = !isNight;
     if (blacktipShark.group.visible) {
-      const bt = elapsed * 0.34;
-      const bx = Math.cos(bt) * 11.5 + 3.0;
-      const bz = Math.sin(bt) * 7.5 + 8.5;
-      const by = -2.4 + Math.sin(bt * 2.3) * 0.45;
-      const bnt = bt + 0.04;
-      blacktipShark.group.position.set(bx, by, bz);
-      _vecA.set(
-        Math.cos(bnt) * 11.5 + 3.0,
-        -2.4 + Math.sin(bnt * 2.3) * 0.45,
-        Math.sin(bnt) * 7.5 + 8.5
+      stepSharkRhythm(blacktipState, safeDt, dynamics, 0.28);
+      blacktipState.u += 0.33 * blacktipState.pace * safeDt;
+      blacktipState.tailPhase += 5.7 * blacktipState.tailFreqMul * safeDt;
+
+      const bt = blacktipState.u;
+      applyCuriousDetour(
+        Math.cos(bt) * 12.0 + 6.5,
+        -2.2 + Math.sin(bt * 2.3) * 0.42,
+        Math.sin(bt) * 8.2 + 10.5,
+        diverPos,
+        blacktipState.curiousWeight,
+        _pos
       );
+      const bnt = bt + 0.04;
+      applyCuriousDetour(
+        Math.cos(bnt) * 12.0 + 6.5,
+        -2.2 + Math.sin(bnt * 2.3) * 0.42,
+        Math.sin(bnt) * 8.2 + 10.5,
+        diverPos,
+        blacktipState.curiousWeight,
+        _vecA
+      );
+      blacktipShark.group.position.copy(_pos);
       blacktipShark.group.lookAt(_vecA);
-      blacktipShark.tailPivot.rotation.y = Math.sin(elapsed * 5.8) * 0.35;
+      blacktipShark.tailPivot.rotation.y = Math.sin(blacktipState.tailPhase) * 0.35 * blacktipState.tailAmpMul;
     }
 
-    // 6. Spotted Eagle Rays (Aetobatus narinari): 3-ray V-formation soaring in Dry Season, 1 solo in SW Monsoon
+    // 6. Spotted Eagle Rays (Aetobatus narinari): Synchronized formation alternating active wingbeats & current-riding soar!
     const activeEagles = isNight ? 0 : isDry ? 3 : 1;
+    if (activeEagles > 0) {
+      eagleState.timer -= safeDt * (0.8 + activity * 0.3);
+      if (eagleState.timer <= 0) {
+        eagleState.mode = Math.random() < 0.42 ? 'soar_glide' : 'formation_beat';
+        eagleState.timer = 7.5 + Math.random() * 8.0;
+      }
+      const eagleDamp = 1 - Math.exp(-1.8 * safeDt);
+      eagleState.soarWeight += ((eagleState.mode === 'soar_glide' ? 1 : 0) - eagleState.soarWeight) * eagleDamp;
+      const targetEaglePace =
+        (eagleState.mode === 'soar_glide' ? 0.86 : 1.08) * (0.8 + 0.2 * surge) * (0.78 + 0.22 * activity);
+      eagleState.pace += (targetEaglePace - eagleState.pace) * eagleDamp;
+      eagleState.u += 0.24 * eagleState.pace * safeDt;
+      eagleState.flapPhase += (eagleState.mode === 'soar_glide' ? 0.95 : 2.75) * safeDt;
+    }
     for (let i = 0; i < eagleRays.length; i++) {
       const er = eagleRays[i];
       er.group.visible = i < activeEagles;
       if (!er.group.visible) continue;
 
-      // V-formation stagger offsets behind lead ray
       const lag = i === 0 ? 0 : i === 1 ? -0.16 : -0.18;
       const lat = i === 0 ? 0 : i === 1 ? -2.6 : 2.6;
       const vertOff = i === 0 ? 0 : -0.45 * i;
 
-      const et = elapsed * 0.24 + lag;
+      const et = eagleState.u + lag;
       const ex = Math.cos(et) * (15.5 + lat) - 2.5;
       const ez = Math.sin(et) * (12.5 + lat * 0.7) - 9.0;
       const ey = -5.6 + vertOff + Math.sin(et * 1.8) * 0.85;
@@ -1553,9 +1982,10 @@ export function buildMarineEcosystem(
       );
       er.group.lookAt(_vecA);
 
-      const flap = elapsed * 2.7 + er.phase;
-      const innerR = Math.sin(flap) * 0.38;
-      const outerR = Math.sin(flap - 0.75) * 0.48;
+      const flapAmp = 1 - eagleState.soarWeight * 0.72;
+      const flap = eagleState.flapPhase + er.phase;
+      const innerR = Math.sin(flap) * 0.38 * flapAmp + eagleState.soarWeight * 0.08;
+      const outerR = Math.sin(flap - 0.75) * 0.48 * flapAmp + eagleState.soarWeight * 0.14;
       er.leftInner.rotation.z = -innerR;
       er.leftOuter.rotation.z = -outerR;
       er.rightInner.rotation.z = innerR;
@@ -1563,45 +1993,92 @@ export function buildMarineEcosystem(
       er.tail.rotation.x = Math.sin(flap - 1.1) * 0.12;
     }
 
-    // 7 & 8. Hawksbill & Green Sea Turtles (active during day/dawn/dusk, resting quietly on reef at night!)
+    // 7 & 8. Hawksbill & Green Sea Turtles: Stochastic Cruising, Coral Grazing & Surfacing to Breathe!
     const turtleList = [hawksbillTurtle, greenTurtle];
+    const turtleDamp = 1 - Math.exp(-1.4 * safeDt);
     for (let i = 0; i < turtleList.length; i++) {
       const tr = turtleList[i];
+      const st = turtleStates[i];
       if (isNight) {
         tr.group.position.copy(tr.restPos);
         tr.group.rotation.set(0.05, 1.1 + i * 1.5, 0);
         tr.frontLeft.rotation.set(0.08, 0.2, -0.05);
         tr.frontRight.rotation.set(0.08, -0.2, 0.05);
-        tr.head.rotation.y = Math.sin(elapsed * 0.5 + tr.phase) * 0.05;
+        tr.head.rotation.set(0, Math.sin(elapsed * 0.5 + tr.phase) * 0.05, 0);
       } else {
-        const t = elapsed * tr.speed + tr.phase;
+        st.timer -= safeDt * (0.75 + activity * 0.35);
+        if (st.timer <= 0) {
+          const r = Math.random();
+          if (r < 0.22) {
+            st.mode = 'surfacing';
+            st.timer = 9.0 + Math.random() * 4.5;
+          } else if (r < 0.62) {
+            st.mode = 'grazing';
+            st.timer = 11.0 + Math.random() * 7.0;
+          } else {
+            st.mode = 'cruising';
+            st.timer = 10.0 + Math.random() * 8.0;
+          }
+        }
+
+        st.surfaceWeight += ((st.mode === 'surfacing' ? 1 : 0) - st.surfaceWeight) * turtleDamp;
+        st.grazeWeight += ((st.mode === 'grazing' ? 1 : 0) - st.grazeWeight) * turtleDamp;
+        const targetPace =
+          (st.mode === 'grazing' ? 0.42 : st.mode === 'surfacing' ? 0.78 : 1.0) * (0.8 + 0.2 * activity);
+        st.pace += (targetPace - st.pace) * turtleDamp;
+
+        st.u += tr.speed * st.pace * safeDt;
+        st.strokePhase += (st.mode === 'grazing' ? 1.45 : st.mode === 'surfacing' ? 3.2 : 2.55) * safeDt;
+
+        const t = st.u;
         const x = tr.centerX + Math.cos(t) * tr.radius;
         const z = tr.centerZ + Math.sin(t) * tr.radius * 0.78;
-        const y = tr.baseY + Math.sin(t * 2.1) * 0.7;
+        const reefFloorY = getSeabedHeight(x, z) + 0.85;
+        const baseCruiseY = tr.baseY + Math.sin(t * 2.1) * 0.7;
+        const grazedY = THREE.MathUtils.lerp(baseCruiseY, reefFloorY, st.grazeWeight * 0.75);
+        const y = THREE.MathUtils.lerp(grazedY, -0.72, st.surfaceWeight);
+
         const nt = t + 0.05;
-        _vecA.set(
-          tr.centerX + Math.cos(nt) * tr.radius,
-          tr.baseY + Math.sin(nt * 2.1) * 0.7,
-          tr.centerZ + Math.sin(nt) * tr.radius * 0.78
+        const nx = tr.centerX + Math.cos(nt) * tr.radius;
+        const nz = tr.centerZ + Math.sin(nt) * tr.radius * 0.78;
+        const ny = THREE.MathUtils.lerp(
+          THREE.MathUtils.lerp(tr.baseY + Math.sin(nt * 2.1) * 0.7, getSeabedHeight(nx, nz) + 0.85, st.grazeWeight * 0.75),
+          -0.72,
+          st.surfaceWeight
         );
+
         tr.group.position.set(x, y, z);
+        _vecA.set(nx, ny, nz);
         tr.group.lookAt(_vecA);
 
-        const stroke = elapsed * 2.6 + tr.phase;
-        const flapZ = Math.sin(stroke) * 0.45;
-        const sweepY = Math.cos(stroke) * 0.28;
+        const stroke = st.strokePhase;
+        const flapZ = Math.sin(stroke) * (0.45 - st.grazeWeight * 0.14);
+        const sweepY = Math.cos(stroke) * (0.28 - st.grazeWeight * 0.1);
         tr.frontLeft.rotation.set(0.12, sweepY, -flapZ);
         tr.frontRight.rotation.set(0.12, -sweepY, flapZ);
         tr.rearLeft.rotation.z = Math.sin(stroke + 1.5) * 0.16;
         tr.rearRight.rotation.z = -Math.sin(stroke + 1.5) * 0.16;
-        tr.head.rotation.y = Math.sin(elapsed * 0.8 + tr.phase) * 0.14;
+        tr.head.rotation.y = Math.sin(elapsed * 0.9 + tr.phase) * 0.16;
+        // Tilt head down gently when nibbling coral/seagrass, or up when surfacing to breathe!
+        tr.head.rotation.x =
+          st.grazeWeight * (0.28 + Math.sin(elapsed * 2.4 + i) * 0.09) - st.surfaceWeight * 0.24;
       }
     }
 
-    // 9. Napoleon Wrasse (Cheilinus undulatus): Patrols channel entrance by day
+    // 9. Napoleon Wrasse (Cheilinus undulatus): Alternating channel patrol & curious stationary hover!
     napoleonWrasse.group.visible = !isNight;
     if (napoleonWrasse.group.visible) {
-      const nt = elapsed * 0.21;
+      wrasseState.timer -= safeDt * (0.8 + activity * 0.3);
+      if (wrasseState.timer <= 0) {
+        wrasseState.mode = wrasseState.mode === 'patrol' ? 'hover_inspect' : 'patrol';
+        wrasseState.timer = wrasseState.mode === 'hover_inspect' ? 6.0 + Math.random() * 5.0 : 10.0 + Math.random() * 8.0;
+      }
+      const targetPace = (wrasseState.mode === 'hover_inspect' ? 0.22 : 1.0) * (0.8 + 0.2 * activity);
+      wrasseState.pace += (targetPace - wrasseState.pace) * (1 - Math.exp(-2.0 * safeDt));
+      wrasseState.u += 0.21 * wrasseState.pace * safeDt;
+      wrasseState.finPhase += (wrasseState.mode === 'hover_inspect' ? 2.4 : 3.8) * safeDt;
+
+      const nt = wrasseState.u;
       const nx = Math.sin(nt) * 8.5 + 3.2;
       const nz = Math.cos(nt * 0.8) * 6.5 - 11.5;
       const ny = -7.2 + Math.sin(nt * 1.9) * 0.9;
@@ -1613,28 +2090,53 @@ export function buildMarineEcosystem(
         Math.cos(nNext * 0.8) * 6.5 - 11.5
       );
       napoleonWrasse.group.lookAt(_vecA);
-      napoleonWrasse.tailPivot.rotation.y = Math.sin(elapsed * 3.8) * 0.24;
-      napoleonWrasse.pecLeft.rotation.y = Math.sin(elapsed * 3.4) * 0.42;
-      napoleonWrasse.pecRight.rotation.y = -Math.sin(elapsed * 3.4) * 0.42;
+      napoleonWrasse.tailPivot.rotation.y = Math.sin(wrasseState.finPhase) * (wrasseState.mode === 'hover_inspect' ? 0.12 : 0.24);
+      napoleonWrasse.pecLeft.rotation.y = Math.sin(wrasseState.finPhase * 0.9) * 0.44;
+      napoleonWrasse.pecRight.rotation.y = -Math.sin(wrasseState.finPhase * 0.9) * 0.44;
     }
 
-    // 10. Tawny Nurse Sharks (Nebrius ferrugineus): Sleep stacked near reef by day, prowl actively at dusk/night!
+    // 10. Tawny Nurse Sharks (Nebrius ferrugineus): Dusk/night prowling with rhythm shifts, daytime rest with occasional lazy stir!
     for (let i = 0; i < nurseSharks.length; i++) {
       const ns = nurseSharks[i];
+      const st = nurseStates[i];
       ns.group.visible = true;
-      if (isDuskOrNight) {
-        const t = elapsed * 0.32 + ns.phase;
-        const x = Math.cos(t) * 11.5 + 4.0;
-        const z = Math.sin(t) * 9.5 - 17.0;
-        const floor = getSeabedHeight(x, z);
-        const y = floor + 2.2 + Math.sin(t * 1.7) * 0.7;
+
+      if (!isDuskOrNight) {
+        st.stirTimer -= safeDt * (0.65 + activity * 0.35);
+        if (st.stirTimer <= 0) {
+          st.stirActive = !st.stirActive;
+          st.stirTimer = st.stirActive ? 10.0 + Math.random() * 6.5 : 18.0 + Math.random() * 14.0;
+        }
+      } else {
+        st.stirActive = false;
+      }
+
+      const activeNow = isDuskOrNight || st.stirActive;
+      st.stirWeight += ((activeNow ? 1 : 0) - st.stirWeight) * (1 - Math.exp(-1.5 * safeDt));
+
+      if (st.stirWeight > 0.04) {
+        stepSharkRhythm(st, safeDt, dynamics, 0.16);
+        st.u += (isDuskOrNight ? 0.31 : 0.2) * st.pace * safeDt;
+        st.tailPhase += (isDuskOrNight ? 4.4 : 3.1) * st.tailFreqMul * safeDt;
+
+        const t = st.u;
+        const swimX = Math.cos(t) * 11.5 + 4.0;
+        const swimZ = Math.sin(t) * 9.5 - 17.0;
+        const swimY = getSeabedHeight(swimX, swimZ) + 2.2 + Math.sin(t * 1.7) * 0.7;
         const nt = t + 0.04;
         const nx = Math.cos(nt) * 11.5 + 4.0;
         const nz = Math.sin(nt) * 9.5 - 17.0;
-        ns.group.position.set(x, y, z);
-        _vecA.set(nx, getSeabedHeight(nx, nz) + 2.2 + Math.sin(nt * 1.7) * 0.7, nz);
+        const ny = getSeabedHeight(nx, nz) + 2.2 + Math.sin(nt * 1.7) * 0.7;
+
+        const spot = nurseRestSpots[i];
+        ns.group.position.set(
+          THREE.MathUtils.lerp(spot.x, swimX, st.stirWeight),
+          THREE.MathUtils.lerp(spot.y, swimY, st.stirWeight),
+          THREE.MathUtils.lerp(spot.z, swimZ, st.stirWeight)
+        );
+        _vecA.set(nx, ny, nz);
         ns.group.lookAt(_vecA);
-        ns.tailPivot.rotation.y = Math.sin(elapsed * 4.4 + ns.phase) * 0.34;
+        ns.tailPivot.rotation.y = Math.sin(st.tailPhase) * 0.34 * st.tailAmpMul * st.stirWeight;
       } else {
         const spot = nurseRestSpots[i];
         ns.group.position.set(spot.x, spot.y, spot.z);
@@ -1643,45 +2145,62 @@ export function buildMarineEcosystem(
       }
     }
 
-    // 11. Scalloped Hammerhead Sharks (Sphyrna lewini): DRY SEASON + DAWN ONLY ascending Rasdhoo drop-off!
+    // 11. Scalloped Hammerhead Sharks (Sphyrna lewini): DRY SEASON + DAWN ONLY ascending Rasdhoo Drop-Off Wall!
     const hammerVisible = isDry && isDawn;
     for (let i = 0; i < hammerheads.length; i++) {
       const hh = hammerheads[i];
+      const st = hammerStates[i];
       hh.group.visible = hammerVisible;
       if (!hammerVisible) continue;
 
-      const ht = elapsed * 0.23 + hh.phase * 0.5;
-      const hx = Math.sin(ht) * 16.0 - 5.0 + i * 3.8;
-      const hz = -23.0 + Math.cos(ht) * 9.5 - i * 2.2;
-      const hy = -9.2 - i * 1.4 + Math.sin(ht * 1.5) * 1.2;
+      stepSharkRhythm(st, safeDt, dynamics, 0.2);
+      st.u += 0.23 * st.pace * safeDt;
+      st.tailPhase += 4.8 * st.tailFreqMul * safeDt;
+
+      const ht = st.u;
+      const hx = Math.sin(ht) * 14.5 - 10.5 + i * 3.8;
+      const hz = -25.5 + Math.cos(ht) * 8.5 - i * 2.2;
+      const hy = -9.8 - i * 1.4 + Math.sin(ht * 1.5) * 1.2;
       const hnt = ht + 0.04;
       hh.group.position.set(hx, hy, hz);
       _vecA.set(
-        Math.sin(hnt) * 16.0 - 5.0 + i * 3.8,
-        -9.2 - i * 1.4 + Math.sin(hnt * 1.5) * 1.2,
-        -23.0 + Math.cos(hnt) * 9.5 - i * 2.2
+        Math.sin(hnt) * 14.5 - 10.5 + i * 3.8,
+        -9.8 - i * 1.4 + Math.sin(hnt * 1.5) * 1.2,
+        -25.5 + Math.cos(hnt) * 8.5 - i * 2.2
       );
       hh.group.lookAt(_vecA);
-      hh.tailPivot.rotation.y = Math.sin(elapsed * 4.8 + hh.phase) * 0.35;
-      // Subtle head sweep typical of hammerheads scanning electromagnetic fields
-      hh.group.rotateY(Math.sin(elapsed * 2.4 + hh.phase) * 0.07);
+      hh.tailPivot.rotation.y = Math.sin(st.tailPhase) * 0.35 * st.tailAmpMul;
+      hh.group.rotateY(Math.sin(st.tailPhase * 0.5) * 0.08);
     }
 
-    // 12. Bluespotted Ribbontail Ray (Taeniura lymma): Gliding just above sunlit coral sand!
+    // 12. Bluespotted Ribbontail Ray (Taeniura lymma): Gliding & pausing flat on bright white coral sand!
     bluespottedRay.group.visible = !isNight;
     if (bluespottedRay.group.visible) {
-      const rt = elapsed * 0.25;
+      blueRayState.timer -= safeDt * (0.8 + activity * 0.3);
+      if (blueRayState.timer <= 0) {
+        blueRayState.mode = blueRayState.mode === 'glide' ? 'sand_pause' : 'glide';
+        blueRayState.timer = blueRayState.mode === 'sand_pause' ? 6.5 + Math.random() * 5.5 : 10.0 + Math.random() * 8.5;
+      }
+      const rayDamp = 1 - Math.exp(-1.9 * safeDt);
+      blueRayState.pauseWeight += ((blueRayState.mode === 'sand_pause' ? 1 : 0) - blueRayState.pauseWeight) * rayDamp;
+      const targetPace = (blueRayState.mode === 'sand_pause' ? 0.04 : 1.0) * (0.8 + 0.2 * activity);
+      blueRayState.pace += (targetPace - blueRayState.pace) * rayDamp;
+      blueRayState.u += 0.25 * blueRayState.pace * safeDt;
+      blueRayState.discPhase += (blueRayState.mode === 'sand_pause' ? 2.1 : 5.2) * safeDt;
+
+      const rt = blueRayState.u;
       const rx = Math.cos(rt) * 6.2 + 2.5;
       const rz = Math.sin(rt * 1.3) * 5.4 + 2.8;
-      const ry = getSeabedHeight(rx, rz) + 0.42 + Math.sin(elapsed * 2.2) * 0.08;
+      const hoverH = THREE.MathUtils.lerp(0.44, 0.16, blueRayState.pauseWeight);
+      const ry = getSeabedHeight(rx, rz) + hoverH + Math.sin(blueRayState.discPhase * 0.5) * 0.06 * (1 - blueRayState.pauseWeight);
       const rnt = rt + 0.05;
       const nrx = Math.cos(rnt) * 6.2 + 2.5;
       const nrz = Math.sin(rnt * 1.3) * 5.4 + 2.8;
       bluespottedRay.group.position.set(rx, ry, rz);
-      _vecA.set(nrx, getSeabedHeight(nrx, nrz) + 0.42, nrz);
+      _vecA.set(nrx, getSeabedHeight(nrx, nrz) + hoverH, nrz);
       bluespottedRay.group.lookAt(_vecA);
-      bluespottedRay.discMesh.scale.y = 1.0 + Math.sin(elapsed * 5.2) * 0.14;
-      bluespottedRay.tailPivot.rotation.y = Math.sin(elapsed * 4.0) * 0.18;
+      bluespottedRay.discMesh.scale.y = 1.0 + Math.sin(blueRayState.discPhase) * (0.14 - blueRayState.pauseWeight * 0.09);
+      bluespottedRay.tailPivot.rotation.y = Math.sin(blueRayState.discPhase * 0.75) * 0.18 * (1 - blueRayState.pauseWeight * 0.7);
     }
 
     // Bioluminescent Jellyfish (brighter at dusk/night)

@@ -116,7 +116,7 @@ export function createWhaleShark(whaleTex: THREE.Texture): SwimmingTailRig {
     0.07,
     skinMat
   );
-  dorsal1.rotation.y = Math.PI / 2;
+  dorsal1.rotation.y = -Math.PI / 2;
   dorsal1.position.set(0, 0.78, -0.25);
   group.add(dorsal1);
 
@@ -129,7 +129,7 @@ export function createWhaleShark(whaleTex: THREE.Texture): SwimmingTailRig {
     0.045,
     skinMat
   );
-  dorsal2.rotation.y = Math.PI / 2;
+  dorsal2.rotation.y = -Math.PI / 2;
   dorsal2.position.set(0, 0.38, -1.55);
   group.add(dorsal2);
 
@@ -183,7 +183,7 @@ export function createWhaleShark(whaleTex: THREE.Texture): SwimmingTailRig {
     0.065,
     skinMat
   );
-  caudal.rotation.y = Math.PI / 2;
+  caudal.rotation.y = -Math.PI / 2;
   caudal.position.set(0, 0.12, -0.55);
   tailPivot.add(caudal);
   group.add(tailPivot);
@@ -347,7 +347,7 @@ export function createTypedReefShark(
     0.04,
     bodyMat
   );
-  dorsal.rotation.y = Math.PI / 2;
+  dorsal.rotation.y = -Math.PI / 2;
   dorsal.position.set(0, 0.4, 0.14);
   group.add(dorsal);
 
@@ -368,7 +368,7 @@ export function createTypedReefShark(
     0.024,
     bodyMat
   );
-  dorsal2.rotation.y = Math.PI / 2;
+  dorsal2.rotation.y = -Math.PI / 2;
   dorsal2.position.set(0, 0.18, -0.92);
   group.add(dorsal2);
 
@@ -417,7 +417,7 @@ export function createTypedReefShark(
     0.028,
     bodyMat
   );
-  tailFin.rotation.y = Math.PI / 2;
+  tailFin.rotation.y = -Math.PI / 2;
   tailFin.position.set(0, 0.08, -0.3);
   tailPivot.add(tailFin);
 
@@ -493,7 +493,7 @@ export function createTawnyNurseShark(phase = 0): SwimmingTailRig {
     0.04,
     bodyMat
   );
-  d1.rotation.y = Math.PI / 2;
+  d1.rotation.y = -Math.PI / 2;
   d1.position.set(0, 0.34, -0.35);
   const d2 = d1.clone();
   d2.scale.setScalar(0.78);
@@ -547,7 +547,7 @@ export function createTawnyNurseShark(phase = 0): SwimmingTailRig {
     0.035,
     bodyMat
   );
-  tailFin.rotation.y = Math.PI / 2;
+  tailFin.rotation.y = -Math.PI / 2;
   tailFin.position.set(0, 0.1, -0.48);
   tailPivot.add(tailFin);
   group.add(tailPivot);
@@ -634,7 +634,7 @@ export function createHammerheadShark(phase = 0): SwimmingTailRig {
     0.04,
     bodyMat
   );
-  dorsal.rotation.y = Math.PI / 2;
+  dorsal.rotation.y = -Math.PI / 2;
   dorsal.position.set(0, 0.52, 0.12);
   group.add(dorsal);
 
@@ -648,7 +648,7 @@ export function createHammerheadShark(phase = 0): SwimmingTailRig {
     0.025,
     bodyMat
   );
-  dorsal2.rotation.y = Math.PI / 2;
+  dorsal2.rotation.y = -Math.PI / 2;
   dorsal2.position.set(0, 0.2, -1.05);
   group.add(dorsal2);
 
@@ -693,7 +693,7 @@ export function createHammerheadShark(phase = 0): SwimmingTailRig {
     0.032,
     bodyMat
   );
-  tailFin.rotation.y = Math.PI / 2;
+  tailFin.rotation.y = -Math.PI / 2;
   tailFin.position.set(0, 0.14, -0.36);
   tailPivot.add(tailFin);
   group.add(tailPivot);
@@ -751,7 +751,7 @@ export function createNapoleonWrasse(wrasseTex: THREE.Texture, phase = 0): Wrass
     0.04,
     finMat
   );
-  dorsal.rotation.y = Math.PI / 2;
+  dorsal.rotation.y = -Math.PI / 2;
   dorsal.position.set(0, 0.46, -0.05);
   group.add(dorsal);
 
@@ -809,7 +809,7 @@ export function createNapoleonWrasse(wrasseTex: THREE.Texture, phase = 0): Wrass
     0.035,
     finMat
   );
-  tailFin.rotation.y = Math.PI / 2;
+  tailFin.rotation.y = -Math.PI / 2;
   tailFin.position.set(0, 0, -0.24);
   tailPivot.add(tailFin);
   group.add(tailPivot);

@@ -237,9 +237,10 @@ export default function App() {
 
   const handleSelectPreset = useCallback((preset: CameraPreset) => {
     setActivePreset(preset);
-    if (preset === 'manta') {
-      setSelectedSpeciesId('manta');
-      // Ensure manta rays are active if user selects Manta Chase during nighttime
+    if (preset === 'manta' || preset === 'cleaning') {
+      if (preset === 'manta') setSelectedSpeciesId('manta');
+      else setSelectedSpeciesId(null);
+      // Ensure manta rays are active if user visits Manta Cleaning Station during nighttime
       setParams((prev) => {
         const effHours = prev.useLocalTime
           ? new Date().getHours() + new Date().getMinutes() / 60
@@ -260,7 +261,7 @@ export default function App() {
         }
         return prev;
       });
-    } else if (preset === 'boat') {
+    } else {
       setSelectedSpeciesId(null);
     }
     controllerRef.current?.setCameraPreset(preset);
