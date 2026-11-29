@@ -8,6 +8,7 @@ export type TimePhase = 'dawn' | 'day' | 'dusk' | 'night';
 
 export type CameraPreset =
   | 'scuba'
+  | 'boat'
   | 'surface'
   | 'reef'
   | 'wreck'
@@ -42,6 +43,8 @@ export interface MarineSpeciesEntry {
   behavior: string;
   scheduleHint: string;
   bioSummary: string;
+  sizeInfo: string;
+  depthRange: string;
   distanceMeters: number;
   depthMeters: number;
   inCloseRange: boolean;
@@ -63,6 +66,8 @@ export interface DiveTelemetry {
   lockedTargetName: string | null;
   timePhase: TimePhase;
   formattedTime: string;
+  boatSpeedKnots: number;
+  boatHeadingDeg: number;
   speciesLog: MarineSpeciesEntry[];
 }
 

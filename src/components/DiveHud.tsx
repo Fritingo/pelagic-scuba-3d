@@ -20,7 +20,14 @@ import {
   Sunrise,
   Sunset,
   ArrowUpRight,
+  Ship,
+  MapPin,
+  BookOpen,
+  Calendar,
+  Ruler,
+  Anchor,
 } from 'lucide-react';
+import { MALDIVES_SPECIES_BY_ID } from '../data/maldivesSpeciesCatalog';
 import {
   formatHoursToClock,
   type CameraPreset,
@@ -42,6 +49,8 @@ interface DiveHudProps {
   capabilities: EngineCapabilities;
   switchingEngine: boolean;
   dockCollapsed: boolean;
+  selectedSpeciesId: string | null;
+  onSelectSpecies: (speciesId: string | null) => void;
   onToggleDock: () => void;
   onChangeComputeMode: (mode: ComputeMode) => void;
   onChangeQuality: (quality: QualityPreset) => void;
@@ -52,12 +61,14 @@ interface DiveHudProps {
   onChangeTime: (hours: number, useLocalTime: boolean) => void;
   onUpdateParams: (patch: Partial<OceanParams>) => void;
   onDropRipple: () => void;
+  onDiveFromBoat: () => void;
 }
 
 type DockTab = 'log' | 'ocean' | 'dive' | 'engine';
 
 const CAMERA_PRESETS: { id: CameraPreset; label: string }[] = [
   { id: 'scuba', label: '自由潛游' },
+  { id: 'boat', label: '駕船巡航' },
   { id: 'surface', label: '海面觀察' },
   { id: 'reef', label: '珊瑚礁園' },
   { id: 'wreck', label: '沉船探險' },
@@ -97,6 +108,8 @@ export const DiveHud: React.FC<DiveHudProps> = ({
   capabilities,
   switchingEngine,
   dockCollapsed,
+  selectedSpeciesId,
+  onSelectSpecies,
   onToggleDock,
   onChangeComputeMode,
   onChangeQuality,
@@ -107,27 +120,46 @@ export const DiveHud: React.FC<DiveHudProps> = ({
   onChangeTime,
   onUpdateParams,
   onDropRipple,
+  onDiveFromBoat,
 }) => {
   const [activeTab, setActiveTab] = useState<DockTab>('log');
 
-  const depthStateText = telemetry.isUnderwater
-    ? `水下 ${telemetry.depthMeters.toFixed(1)} m`
-    : '海面 0.0 m';
+  const isPilotingBoat = activePreset === 'boat' && !telemetry.lockedTargetId;
+
+  const depthStateText = isPilotingBoat
+    ? `多尼船 ${telemetry.boatSpeedKnots.toFixed(1)} kn`
+    : telemetry.isUnderwater
+      ? `水下 ${telemetry.depthMeters.toFixed(1)} m`
+      : '海面 0.0 m';
 
   const wildlifeEntries = telemetry.speciesLog.filter((s) => s.id !== 'wreck-1');
   const activeWildlifeCount = wildlifeEntries.filter((s) => s.activeNow).length;
   const closeCount = telemetry.speciesLog.filter((s) => s.inCloseRange).length;
-  const lockedEntry = telemetry.lockedTargetId
-    ? telemetry.speciesLog.find((s) => s.id === telemetry.lockedTargetId) ?? null
+
+  // Detail card resolves from selectedSpeciesId (or currently locked target) using the defined catalog!
+  const cardSpeciesId = selectedSpeciesId ?? telemetry.lockedTargetId;
+  const cardProfile = cardSpeciesId ? MALDIVES_SPECIES_BY_ID.get(cardSpeciesId) ?? null : null;
+  const cardLiveEntry = cardSpeciesId
+    ? telemetry.speciesLog.find((s) => s.id === cardSpeciesId) ?? null
     : null;
+  const isCardLocked = Boolean(cardSpeciesId && telemetry.lockedTargetId === cardSpeciesId);
+
+  const handleClickLogSpecies = (speciesId: string, activeNow: boolean) => {
+    onSelectSpecies(speciesId);
+    if (activeNow) {
+      if (telemetry.lockedTargetId !== speciesId) {
+        onLockTarget(speciesId);
+      }
+    }
+  };
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
-      {/* Minimal Top-Left Dive Header — Unboxed Typographic Metadata (No Pills, No Pulsing Dots) */}
-      <header className="pointer-events-auto flex items-start justify-between gap-3 px-5 pt-4 sm:px-7 sm:pt-5">
+      {/* Top Row: Minimal Dive Header (Left) + Marine Species Detail Info Card (Right) */}
+      <header className="pointer-events-none flex items-start justify-between gap-3 px-5 pt-4 sm:px-7 sm:pt-5">
         <div
-          className="rounded-xl px-4 py-2.5 border border-sky-200/15"
-          style={{ backgroundColor: 'rgba(5, 16, 28, 0.80)' }}
+          className="pointer-events-auto rounded-xl px-4 py-2.5 border border-sky-200/15"
+          style={{ backgroundColor: 'rgba(5, 16, 28, 0.82)' }}
         >
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
             <h1 className="text-base font-bold tracking-wide text-slate-50 whitespace-nowrap">
@@ -141,10 +173,19 @@ export const DiveHud: React.FC<DiveHudProps> = ({
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-slate-300 font-mono-tabular">
             <span className="text-sky-300 font-medium">{depthStateText}</span>
             <span aria-hidden="true" className="text-slate-500">·</span>
-            <span>{telemetry.pressureAta.toFixed(2)} ATA</span>
-            <span aria-hidden="true" className="text-slate-500">·</span>
-            <span>氣瓶 {telemetry.tankBar} bar</span>
-            <span aria-hidden="true" className="text-slate-500">·</span>
+            {isPilotingBoat ? (
+              <>
+                <span>航向 {String(telemetry.boatHeadingDeg).padStart(3, '0')}°</span>
+                <span aria-hidden="true" className="text-slate-500">·</span>
+              </>
+            ) : (
+              <>
+                <span>{telemetry.pressureAta.toFixed(2)} ATA</span>
+                <span aria-hidden="true" className="text-slate-500">·</span>
+                <span>氣瓶 {telemetry.tankBar} bar</span>
+                <span aria-hidden="true" className="text-slate-500">·</span>
+              </>
+            )}
             <span>{telemetry.waterTempC.toFixed(1)}°C</span>
             <span aria-hidden="true" className="text-slate-500">·</span>
             <span className="text-amber-200/90 font-sans">
@@ -167,44 +208,154 @@ export const DiveHud: React.FC<DiveHudProps> = ({
           </div>
         </div>
 
-        {/* Active Target Lock Status OR Quiet Proximity Sighting (Top-Right, Compact) */}
-        {telemetry.lockedTargetId && telemetry.lockedTargetName ? (
-          <div
-            className="flex items-start gap-3 rounded-xl px-3.5 py-2.5 border border-sky-400/35 max-w-[360px]"
-            style={{ backgroundColor: 'rgba(5, 18, 32, 0.88)' }}
+        {/* Detailed Marine Species Field Card (pulled directly from MALDIVES_SPECIES_CATALOG) */}
+        {cardProfile ? (
+          <aside
+            className="pointer-events-auto w-[320px] sm:w-[360px] rounded-xl border border-sky-400/35 px-4 py-3 text-left"
+            style={{ backgroundColor: 'rgba(5, 16, 28, 0.92)' }}
+            aria-label="海洋生物詳細資訊卡"
           >
-            <div className="text-right min-w-0">
-              <div className="text-[11px] text-sky-300">
-                鏡頭鎖定追蹤中 · 拖曳環繞 / 滾輪縮放
+            {/* Card Header */}
+            <div className="flex items-start justify-between gap-2 pb-2 border-b border-sky-200/12">
+              <div className="min-w-0">
+                <div className="flex items-baseline gap-2">
+                  <h2 className="text-sm font-bold text-slate-50 truncate">
+                    {cardProfile.commonName}
+                  </h2>
+                  <span className="text-[11px] text-sky-300/80 whitespace-nowrap">
+                    {cardProfile.category}
+                  </span>
+                </div>
+                <div className="text-xs italic text-slate-300/90 truncate">
+                  {cardProfile.scientificName}
+                </div>
               </div>
-              <div className="text-xs font-semibold text-slate-50 truncate">
-                {telemetry.lockedTargetName}
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectSpecies(null);
+                  if (isCardLocked) onLockTarget(null);
+                }}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors shrink-0"
+                title="關閉詳細資訊卡"
+                aria-label="關閉詳細資訊卡"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Live Status Line */}
+            {cardLiveEntry && (
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono-tabular">
+                {cardLiveEntry.activeNow ? (
+                  <>
+                    <span className="font-sans font-medium text-teal-300">
+                      {isCardLocked ? '鏡頭追蹤中' : '目前出沒中'}
+                    </span>
+                    <span className="text-slate-500">·</span>
+                    <span className="font-sans text-sky-200">{cardLiveEntry.behavior}</span>
+                    <span className="text-slate-500">·</span>
+                    <span className="text-slate-300">
+                      距 {cardLiveEntry.distanceMeters.toFixed(1)}m / 深{' '}
+                      {cardLiveEntry.depthMeters.toFixed(1)}m
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-sans text-amber-300/90">
+                    目前非出沒時段（{cardLiveEntry.behavior}）
+                  </span>
+                )}
               </div>
-              {lockedEntry && (
+            )}
+
+            {/* Structured Field Rows from MALDIVES_SPECIES_CATALOG */}
+            <dl className="mt-2.5 space-y-2 text-xs">
+              <div>
+                <dt className="flex items-center gap-1.5 text-[11px] font-medium text-sky-300/85">
+                  <MapPin className="w-3 h-3 shrink-0" />
+                  <span>主要出沒區域</span>
+                </dt>
+                <dd className="mt-0.5 text-slate-200 leading-relaxed">{cardProfile.zone}</dd>
+              </div>
+
+              <div>
+                <dt className="flex items-center gap-1.5 text-[11px] font-medium text-sky-300/85">
+                  <Calendar className="w-3 h-3 shrink-0" />
+                  <span>出沒季節與時段</span>
+                </dt>
+                <dd className="mt-0.5 text-slate-200 leading-relaxed">
+                  {cardProfile.scheduleHint}
+                </dd>
+              </div>
+
+              <div>
+                <dt className="flex items-center gap-1.5 text-[11px] font-medium text-sky-300/85">
+                  <BookOpen className="w-3 h-3 shrink-0" />
+                  <span>生態習性</span>
+                </dt>
+                <dd className="mt-0.5 text-slate-200/95 leading-relaxed">
+                  {cardProfile.bioSummary}
+                </dd>
+              </div>
+
+              <div className="flex items-center gap-4 pt-0.5 text-[11px] text-slate-300">
+                <span className="inline-flex items-center gap-1">
+                  <Ruler className="w-3 h-3 text-sky-300/80" />
+                  <span>{cardProfile.sizeInfo}</span>
+                </span>
+                <span className="text-slate-600">·</span>
+                <span>常見深度 {cardProfile.depthRange}</span>
+              </div>
+            </dl>
+
+            {/* Card Footer Actions */}
+            <div className="mt-3 pt-2.5 border-t border-sky-200/12 flex items-center justify-between gap-2">
+              {cardLiveEntry?.activeNow ? (
                 <>
-                  <div className="mt-0.5 text-[11px] text-teal-200/90 truncate">
-                    {lockedEntry.zone} · {lockedEntry.behavior}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-slate-300/90 leading-snug line-clamp-2">
-                    {lockedEntry.bioSummary}
-                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    {isCardLocked ? '拖曳環繞 · 滾輪縮放' : '點擊即可自動鎖定視角'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onLockTarget(isCardLocked ? null : cardProfile.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      isCardLocked
+                        ? 'border border-sky-200/20 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                        : 'bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400'
+                    }`}
+                  >
+                    {isCardLocked ? (
+                      <>
+                        <X className="w-3.5 h-3.5" />
+                        <span>解除鎖定</span>
+                      </>
+                    ) : (
+                      <>
+                        <Crosshair className="w-3.5 h-3.5" />
+                        <span>鎖定鏡頭追蹤</span>
+                      </>
+                    )}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="text-[11px] text-slate-400">調整至出沒時令即可目擊</span>
+                  <button
+                    type="button"
+                    onClick={() => onJumpToSpeciesWindow(cardProfile.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                    <span>切換時令並追蹤</span>
+                  </button>
                 </>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => onLockTarget(null)}
-              className="inline-flex items-center gap-1 rounded-lg border border-sky-200/20 bg-slate-900/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-white transition-colors whitespace-nowrap shrink-0"
-              title="解除目標鎖定 (Esc)"
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>解除鎖定</span>
-            </button>
-          </div>
+          </aside>
         ) : (
           telemetry.nearbySpecies && (
             <div
-              className="hidden sm:block rounded-lg px-3.5 py-2 border border-sky-200/15 text-right"
+              className="pointer-events-auto hidden sm:block rounded-lg px-3.5 py-2 border border-sky-200/15 text-right"
               style={{ backgroundColor: 'rgba(5, 16, 28, 0.78)' }}
             >
               <div className="text-[11px] text-sky-300/80">附近偵測生物</div>
@@ -218,6 +369,30 @@ export const DiveHud: React.FC<DiveHudProps> = ({
 
       {/* Unified Collapsible Bottom Control Dock (Zero Viewport Occlusion, No backdrop-filter) */}
       <div className="pointer-events-none flex flex-col items-center pb-4 px-3">
+        {/* Active Boat Helm Bar (shown cleanly above dock toggle when piloting the Maldives Dhoni) */}
+        {isPilotingBoat && (
+          <div
+            className="pointer-events-auto mb-2 flex flex-wrap items-center justify-center gap-2.5 rounded-xl border border-sky-300/25 px-3.5 py-1.5 text-xs"
+            style={{ backgroundColor: 'rgba(5, 16, 28, 0.88)' }}
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium text-sky-200">
+              <Ship className="w-3.5 h-3.5 text-sky-300" />
+              <span>馬爾地夫多尼潛水船</span>
+            </span>
+            <span className="text-slate-400 hidden sm:inline">
+              WASD / 方向鍵駕駛並產生尾浪 · Space 激浪 · 拖曳環繞 · Shift+拖曳水面繪浪
+            </span>
+            <button
+              type="button"
+              onClick={onDiveFromBoat}
+              className="inline-flex items-center gap-1 rounded-md bg-teal-400 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-teal-300 transition-colors whitespace-nowrap"
+            >
+              <Anchor className="w-3 h-3" />
+              <span>從船尾入水下潛</span>
+            </button>
+          </div>
+        )}
+
         {/* Collapse / Expand Handle */}
         <button
           type="button"
@@ -241,7 +416,7 @@ export const DiveHud: React.FC<DiveHudProps> = ({
 
         {/* Main Dock Body */}
         <div
-          className={`pointer-events-auto w-full max-w-[980px] rounded-xl border border-sky-200/15 transition-all duration-200 ${
+          className={`pointer-events-auto w-full max-w-[990px] rounded-xl border border-sky-200/15 transition-all duration-200 ${
             dockCollapsed
               ? 'opacity-0 translate-y-6 pointer-events-none h-0 overflow-hidden border-0 p-0'
               : 'opacity-100 translate-y-0 px-4 py-3'
@@ -287,7 +462,7 @@ export const DiveHud: React.FC<DiveHudProps> = ({
                 }`}
               >
                 <Compass className="w-3.5 h-3.5" />
-                <span>潛水視角</span>
+                <span>潛水與駕船</span>
               </button>
               <button
                 type="button"
@@ -303,16 +478,30 @@ export const DiveHud: React.FC<DiveHudProps> = ({
               </button>
             </div>
 
-            {/* Always-handy Scuba Action Buttons */}
+            {/* Always-handy Scuba & Boat Quick Action Buttons */}
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onSelectPreset(isPilotingBoat ? 'scuba' : 'boat')}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  isPilotingBoat
+                    ? 'border-sky-400 bg-sky-500 text-slate-950 font-semibold'
+                    : 'border-sky-200/15 bg-slate-900/80 text-slate-200 hover:bg-sky-900/50 hover:text-white'
+                }`}
+                title="切換馬爾地夫多尼船駕駛模式（船體與水面物理互動產生尾浪）"
+              >
+                <Ship className="w-3.5 h-3.5" />
+                <span>{isPilotingBoat ? '返回潛水' : '駕船巡航'}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={onDropRipple}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200/15 bg-slate-900/80 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-sky-900/50 hover:text-white transition-colors whitespace-nowrap shrink-0"
-                title="於水面產生擴散漣漪"
+                title={isPilotingBoat ? '觸發船頭激浪波紋 (Space)' : '於水面產生擴散漣漪'}
               >
                 <Droplets className="w-3.5 h-3.5 text-sky-300" />
-                <span>產生波紋</span>
+                <span>{isPilotingBoat ? '船頭激浪' : '產生波紋'}</span>
               </button>
 
               <button
@@ -355,15 +544,18 @@ export const DiveHud: React.FC<DiveHudProps> = ({
               <div className="flex flex-col gap-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                   <span>
-                    馬爾地夫出沒中 {activeWildlifeCount}/{wildlifeEntries.length} 種明星生物 · 近距離 {closeCount} 個 · 點擊活躍生物鎖定鏡頭追蹤，點擊未出沒物種可切換至對應季節與時段
+                    馬爾地夫出沒中 {activeWildlifeCount}/{wildlifeEntries.length} 種明星生物 · 近距離 {closeCount} 個 · 點擊任一生物檢視詳細資訊卡（活躍生物同步鎖定鏡頭追蹤）
                   </span>
-                  {telemetry.lockedTargetId && (
+                  {(telemetry.lockedTargetId || selectedSpeciesId) && (
                     <button
                       type="button"
-                      onClick={() => onLockTarget(null)}
+                      onClick={() => {
+                        onSelectSpecies(null);
+                        onLockTarget(null);
+                      }}
                       className="text-sky-300 hover:text-sky-200 font-medium whitespace-nowrap"
                     >
-                      解除追蹤 (Esc)
+                      關閉資訊卡 / 解除追蹤 (Esc)
                     </button>
                   )}
                 </div>
@@ -371,28 +563,20 @@ export const DiveHud: React.FC<DiveHudProps> = ({
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5 max-h-[144px] overflow-y-auto pr-0.5">
                   {telemetry.speciesLog.map((entry) => {
                     const isLocked = telemetry.lockedTargetId === entry.id;
+                    const isSelected = cardSpeciesId === entry.id;
                     const isActive = entry.activeNow;
                     return (
                       <button
                         key={entry.id}
                         type="button"
-                        onClick={() =>
-                          isActive
-                            ? onLockTarget(entry.id)
-                            : onJumpToSpeciesWindow(entry.id)
-                        }
+                        onClick={() => handleClickLogSpecies(entry.id, isActive)}
                         className={`group flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                          isLocked
+                          isLocked || isSelected
                             ? 'border-sky-400 bg-sky-500/20 text-white'
                             : isActive
                               ? 'border-sky-200/12 bg-slate-900/85 text-slate-100 hover:border-sky-300/40 hover:bg-slate-800/90'
                               : 'border-slate-700/50 bg-slate-950/65 text-slate-400 hover:border-amber-400/35 hover:text-slate-200'
                         }`}
-                        title={
-                          isActive
-                            ? `${entry.bioSummary}（點擊鎖定追蹤）`
-                            : `${entry.scheduleHint}（點擊切換至該季節與時段並追蹤）`
-                        }
                       >
                         <div className="flex w-full items-center justify-between gap-1">
                           <span className="text-xs font-semibold truncate">
@@ -407,7 +591,7 @@ export const DiveHud: React.FC<DiveHudProps> = ({
                               }`}
                             />
                           ) : (
-                            <ArrowUpRight className="w-3 h-3 shrink-0 text-amber-300/70 opacity-60 group-hover:opacity-100" />
+                            <BookOpen className="w-3 h-3 shrink-0 text-amber-300/70 opacity-60 group-hover:opacity-100" />
                           )}
                         </div>
                         <div className="w-full truncate text-[10px] italic text-slate-400">
@@ -434,7 +618,7 @@ export const DiveHud: React.FC<DiveHudProps> = ({
                             </>
                           ) : (
                             <span className="font-sans text-amber-300/80">
-                              點擊切換時令觀察
+                              點擊檢視資訊卡
                             </span>
                           )}
                         </div>
@@ -634,9 +818,11 @@ export const DiveHud: React.FC<DiveHudProps> = ({
                 </div>
 
                 <div className="text-[11px] text-slate-400 whitespace-nowrap overflow-hidden text-ellipsis">
-                  {activePreset === 'surface'
-                    ? '拖曳旋轉海面 · 滾輪縮放 · Shift+拖曳於水面繪製漣漪'
-                    : 'WASD 潛游 · 空白鍵 / Shift 升降 · 拖曳環顧 · 滾輪推游'}
+                  {activePreset === 'boat'
+                    ? 'WASD / 方向鍵駕駛多尼船產生尾浪 · Space 激浪 · 拖曳環繞 · Shift+拖曳繪浪'
+                    : activePreset === 'surface'
+                      ? '拖曳旋轉海面 · 滾輪縮放 · Shift+拖曳於水面繪製漣漪'
+                      : 'WASD 潛游 · 空白鍵 / Shift 升降 · 拖曳環顧 · 滾輪推游'}
                 </div>
               </div>
             )}

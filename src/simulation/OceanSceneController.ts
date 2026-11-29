@@ -5,6 +5,7 @@ import { getSeabedHeight, createSandTextures } from './terrain';
 import { CpuWaterEngine } from './cpuWaterEngine';
 import { createOceanMaterialSet, type OceanMaterialSet } from './oceanShaders';
 import { buildMarineEcosystem, type EcosystemHandle } from './ecosystem';
+import { buildMaldivesDiveBoat, type BoatControlInput, type DiveBoatHandle } from './diveBoat';
 import { UnderwaterAudioEngine } from './audio';
 import {
   formatHoursToClock,
@@ -122,6 +123,14 @@ export class OceanSceneController {
   private audio = new UnderwaterAudioEngine();
   private materials: OceanMaterialSet | null = null;
   private ecosystem: EcosystemHandle | null = null;
+  private diveBoat: DiveBoatHandle | null = null;
+  private boatControlScratch: BoatControlInput = { throttle: 0, steer: 0 };
+  private boatCamAzimuth = 0.34;
+  private targetBoatCamAzimuth = 0.34;
+  private boatCamElevation = 0.34;
+  private targetBoatCamElevation = 0.34;
+  private boatCamRadius = 14.5;
+  private targetBoatCamRadius = 14.5;
 
   // Ocean surface geometry & CPU vertex buffers
   private oceanGeo: THREE.PlaneGeometry | null = null;
@@ -252,6 +261,12 @@ export class OceanSceneController {
       this.transitionGoalYaw = 0.04;
       this.transitionGoalPitch = 0.08;
       this.transitionActive = true;
+    } else if (preset === 'boat') {
+      // Third-person chase-orbit helm view on the interactive Maldives Dive Dhoni!
+      this.targetBoatCamAzimuth = 0.34;
+      this.targetBoatCamElevation = 0.34;
+      this.targetBoatCamRadius = 14.5;
+      this.transitionActive = false;
     } else if (preset === 'surface') {
       // Crisp above-water panoramic view to inspect multi-cascade waves & draw interactive ripples
       this.orbitTarget.set(0, -0.5, -2);
@@ -289,7 +304,7 @@ export class OceanSceneController {
     }
     this.lockedTargetId = targetId;
     this.transitionActive = false;
-    if (this.activePreset === 'surface') {
+    if (this.activePreset === 'surface' || this.activePreset === 'boat') {
       this.activePreset = 'scuba';
     }
     this.targetLockAzimuth = 0.58;
@@ -299,6 +314,38 @@ export class OceanSceneController {
       const info = this.ecosystem.getTargetPose(targetId, _targetLook, _forward);
       this.lockedTargetName = info ? info.label : null;
     }
+  }
+
+  triggerBoatSplash(): void {
+    if (!this.diveBoat) return;
+    this.diveBoat.triggerBowSplash(this.waterEngine);
+    this.audio.playSurfaceSplash();
+  }
+
+  diveFromBoat(): void {
+    if (!this.diveBoat) return;
+    this.lockedTargetId = null;
+    this.lockedTargetName = null;
+    this.activePreset = 'scuba';
+
+    this.diveBoat.getDiveDropPose(_targetPos, _forward);
+    const minFloor = getSeabedHeight(_targetPos.x, _targetPos.z) + 1.5;
+    _targetPos.y = Math.max(minFloor, _targetPos.y);
+
+    // Big splash into the heightfield right where the diver enters off the stern platform!
+    this.waterEngine.injectDisplacement(_targetPos.x, _targetPos.z, 3.2, -1.25);
+    this.audio.playSurfaceSplash();
+    if (this.ecosystem) {
+      this.ecosystem.spawnDiverBubbles(_targetPos, _forward);
+    }
+
+    this.diverPos.copy(_targetPos);
+    this.diverVel.set(0, -1.2, 0);
+    this.yaw = Math.atan2(-_forward.x, -_forward.z);
+    this.pitch = -0.18;
+    this.targetYaw = this.yaw;
+    this.targetPitch = this.pitch;
+    this.transitionActive = false;
   }
 
   private releaseTargetLock(): void {
@@ -322,6 +369,10 @@ export class OceanSceneController {
   dropRipple(): void {
     let rx = 0;
     let rz = 0;
+    if (this.activePreset === 'boat' && this.diveBoat) {
+      this.triggerBoatSplash();
+      return;
+    }
     if (this.camera) {
       this.camera.getWorldDirection(_forward);
       if (this.activePreset === 'surface') {
@@ -595,6 +646,11 @@ export class OceanSceneController {
     const eco = buildMarineEcosystem(maxAniso, mats.godRayMaterial, this.quality);
     scene.add(eco.root);
     this.ecosystem = eco;
+
+    // 5. Controllable Buoyant Maldives Dive Dhoni (two-way PDE water wake interaction!)
+    const boat = buildMaldivesDiveBoat(maxAniso);
+    scene.add(boat.group);
+    this.diveBoat = boat;
   }
 
   private startLoop(): void {
@@ -691,7 +747,30 @@ export class OceanSceneController {
       }
     }
 
-    // 2. Step interactive 2D wave PDE heightfield (shared by both WebGPU ripple texture & CPU mesh!)
+    // 2. Step Interactive Maldives Dive Boat BEFORE PDE heightfield so bow waves & Kelvin wakes propagate immediately!
+    if (this.diveBoat) {
+      const pilotingBoat = this.activePreset === 'boat' && !this.lockedTargetId;
+      let throttle = 0;
+      let steer = 0;
+      if (pilotingBoat) {
+        if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle += 1;
+        if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) throttle -= 1;
+        if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer += 1;
+        if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer -= 1;
+      }
+      this.boatControlScratch.throttle = throttle;
+      this.boatControlScratch.steer = steer;
+      this.diveBoat.update(
+        dt,
+        this.elapsed,
+        this.params.waveStrength,
+        this.waterEngine,
+        this.boatControlScratch,
+        timePhase
+      );
+    }
+
+    // 3. Step interactive 2D wave PDE heightfield (shared by both WebGPU ripple texture & CPU mesh!)
     this.waterEngine.stepHeightfield(dt);
 
     // 3. In CPU mode, solve 6-cascade Gerstner ocean vertices & ray-refracted caustics on CPU!
@@ -876,6 +955,8 @@ export class OceanSceneController {
         lockedTargetName: this.lockedTargetName,
         timePhase,
         formattedTime: formatHoursToClock(effectiveHours),
+        boatSpeedKnots: this.diveBoat ? this.diveBoat.getSpeedKnots() : 0,
+        boatHeadingDeg: this.diveBoat ? this.diveBoat.getHeadingDeg() : 0,
         speciesLog,
       });
     }
@@ -930,6 +1011,32 @@ export class OceanSceneController {
       } else {
         this.releaseTargetLock();
       }
+    }
+
+    if (this.activePreset === 'boat' && this.diveBoat) {
+      // Smooth chase-orbit camera around the buoyant Maldives Dive Dhoni
+      this.boatCamAzimuth += (this.targetBoatCamAzimuth - this.boatCamAzimuth) * damp;
+      this.boatCamElevation += (this.targetBoatCamElevation - this.boatCamElevation) * damp;
+      this.boatCamRadius += (this.targetBoatCamRadius - this.boatCamRadius) * damp;
+
+      this.diveBoat.getPosition(_targetLook);
+      this.diveBoat.getForward(_forward);
+      const boatHeadingAngle = Math.atan2(_forward.x, _forward.z);
+      const camWorldAngle = boatHeadingAngle + Math.PI + this.boatCamAzimuth;
+      const horiz = this.boatCamRadius * Math.cos(this.boatCamElevation);
+
+      _targetPos.set(
+        _targetLook.x + Math.sin(camWorldAngle) * horiz,
+        Math.max(1.3, _targetLook.y + 1.2 + Math.sin(this.boatCamElevation) * this.boatCamRadius),
+        _targetLook.z + Math.cos(camWorldAngle) * horiz
+      );
+
+      _targetLook.y += 1.05;
+      const followDamp = 1 - Math.exp(-5.5 * dt);
+      this.camera.position.lerp(_targetPos, followDamp);
+      this.camera.lookAt(_targetLook);
+      this.diverPos.copy(this.camera.position);
+      return;
     }
 
     if (this.activePreset === 'surface') {
@@ -1077,6 +1184,11 @@ export class OceanSceneController {
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.code === 'Space' && this.activePreset === 'boat' && !this.lockedTargetId && !e.repeat) {
+      e.preventDefault();
+      this.triggerBoatSplash();
+      return;
+    }
     this.keys.add(e.code);
   };
 
@@ -1090,8 +1202,11 @@ export class OceanSceneController {
     this.lastPointerY = e.clientY;
     this.transitionActive = false;
 
-    // Shift+drag OR quick click on surface in 'surface' view creates physical ripples!
-    if (e.shiftKey || (this.activePreset === 'surface' && e.button === 2)) {
+    // Shift+drag OR right-click drag in 'surface'/'boat' view paints physical water ripples!
+    if (
+      e.shiftKey ||
+      ((this.activePreset === 'surface' || this.activePreset === 'boat') && e.button === 2)
+    ) {
       this.isDrawingRipple = true;
       if (this.tryInjectPointerRipple(e.clientX, e.clientY, 0.85)) {
         this.audio.playSurfaceSplash();
@@ -1104,7 +1219,7 @@ export class OceanSceneController {
       this.renderer.domElement.style.cursor = 'grabbing';
     }
     // Also inject a gentle ripple if clicking directly on the ocean surface
-    if (this.activePreset === 'surface') {
+    if (this.activePreset === 'surface' || this.activePreset === 'boat') {
       this.tryInjectPointerRipple(e.clientX, e.clientY, 0.55);
     }
   };
@@ -1127,6 +1242,13 @@ export class OceanSceneController {
         this.targetLockElevation + dy * 0.0045,
         -0.55,
         0.95
+      );
+    } else if (this.activePreset === 'boat') {
+      this.targetBoatCamAzimuth -= dx * 0.006;
+      this.targetBoatCamElevation = THREE.MathUtils.clamp(
+        this.targetBoatCamElevation + dy * 0.0045,
+        0.08,
+        1.15
       );
     } else if (this.activePreset === 'surface') {
       this.targetOrbitTheta -= dx * 0.0055;
@@ -1152,6 +1274,12 @@ export class OceanSceneController {
         this.targetLockZoomScale + e.deltaY * 0.0012,
         0.55,
         2.1
+      );
+    } else if (this.activePreset === 'boat') {
+      this.targetBoatCamRadius = THREE.MathUtils.clamp(
+        this.targetBoatCamRadius + e.deltaY * 0.015,
+        7.5,
+        32
       );
     } else if (this.activePreset === 'surface') {
       this.targetOrbitRadius = THREE.MathUtils.clamp(
@@ -1191,6 +1319,8 @@ export class OceanSceneController {
     }
     this.ecosystem?.dispose();
     this.ecosystem = null;
+    this.diveBoat?.dispose();
+    this.diveBoat = null;
     this.materials?.dispose();
     this.materials = null;
     this.oceanGeo?.dispose();

@@ -180,12 +180,16 @@ export function createWebGpuMaterials(
     const spec = pow(max(dot(reflDir, sunD), 0.0), 180.0).mul(2.4);
     const sunSpecCol = mix(color(0xfff4d6), color(0xffc078), smoothstep(0.45, 0.15, sunD.y));
 
-    // Wave-crest whitecap foam
+    // Wave-crest whitecap & boat wake foam
     const slopeMag = length(vec2(slopeX, slopeZ));
-    const foamMask = smoothstep(0.54, 0.95, crestY.mul(0.62).add(slopeMag.mul(0.85)));
+    const ripSlopeMag = length(vec2(ripSample.g.sub(0.5), ripSample.b.sub(0.5))).mul(2.0).mul(inBounds);
+    const ripHeightMag = abs(ripSample.r.sub(0.5)).mul(2.0).mul(inBounds);
+    const swellFoam = smoothstep(0.54, 0.95, crestY.mul(0.62).add(slopeMag.mul(0.85)));
+    const wakeFoam = smoothstep(0.14, 0.55, ripSlopeMag.mul(1.85).add(ripHeightMag.mul(0.65)));
+    const foamMask = max(swellFoam, wakeFoam);
     const aboveColRaw = mix(baseBody.add(sssColor), skyRefl, fresnel)
       .add(sunSpecCol.mul(spec))
-      .add(color(0xeaf8ff).mul(foamMask.mul(0.55)));
+      .add(color(0xeaf8ff).mul(foamMask.mul(0.62)));
 
     // Distance atmospheric horizon blend above water
     const aboveFog = float(1.0).sub(exp(dist.mul(-0.0085)));

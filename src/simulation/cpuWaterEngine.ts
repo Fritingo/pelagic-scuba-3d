@@ -31,7 +31,7 @@ const TWO_PI = Math.PI * 2;
  * 3. Analytical CPU Refracted Caustics Lightmap generator (projects refracted sunlight convergence into a DataTexture).
  */
 export class CpuWaterEngine {
-  readonly gridSize = 64;
+  readonly gridSize = 128;
   readonly interactiveSpan = 100; // meters covered by interactive ripple grid (-50..+50)
 
   private curr: Float32Array;
@@ -101,9 +101,15 @@ export class CpuWaterEngine {
   }
 
   /**
-   * Injects a smooth circular ripple impulse (jeantimex/threejs-water style) at world (x, z).
+   * Injects a signed smooth displacement impulse (jeantimex/threejs-water style) at world (x, z).
+   * Positive deltaHeight raises a crest (bow wave); negative deltaHeight carves a trough (hull/splash).
    */
-  injectRipple(worldX: number, worldZ: number, radiusMeters = 3.2, strength = 0.65): void {
+  injectDisplacement(
+    worldX: number,
+    worldZ: number,
+    radiusMeters = 2.6,
+    deltaHeight = -0.65
+  ): void {
     const N = this.gridSize;
     const half = this.interactiveSpan * 0.5;
     const gx = ((worldX + half) / this.interactiveSpan) * (N - 1);
@@ -123,10 +129,20 @@ export class CpuWaterEngine {
         if (dist < rCells) {
           const drop = Math.cos((dist / rCells) * Math.PI * 0.5);
           const idx = z * N + x;
-          this.curr[idx] = Math.max(-1.6, Math.min(1.6, this.curr[idx] - drop * drop * strength));
+          this.curr[idx] = Math.max(
+            -1.75,
+            Math.min(1.75, this.curr[idx] + drop * drop * deltaHeight)
+          );
         }
       }
     }
+  }
+
+  /**
+   * Injects a smooth circular ripple impulse (jeantimex/threejs-water style) at world (x, z).
+   */
+  injectRipple(worldX: number, worldZ: number, radiusMeters = 3.2, strength = 0.65): void {
+    this.injectDisplacement(worldX, worldZ, radiusMeters, -strength);
   }
 
   /**
@@ -302,9 +318,12 @@ export class CpuWaterEngine {
       normArr[i3 + 1] = invLen;
       normArr[i3 + 2] = -slopeZ * invLen;
 
-      // Crest steepness & height foam mask
+      // Crest steepness & interactive wake foam mask
+      const ripSlopeMag = Math.sqrt(ripple.dHx * ripple.dHx + ripple.dHz * ripple.dHz);
       const slopeMag = Math.sqrt(slopeX * slopeX + slopeZ * slopeZ);
-      foamValues[v] = Math.max(0, Math.min(1, (dy * 0.65 + slopeMag * 0.9 - 0.52) * 1.9));
+      const swellFoam = (dy * 0.62 + slopeMag * 0.85 - 0.5) * 1.85;
+      const wakeFoam = (ripSlopeMag * 2.4 + Math.abs(ripple.h) * 0.75 - 0.16) * 1.7;
+      foamValues[v] = Math.max(0, Math.min(1, Math.max(swellFoam, wakeFoam)));
     }
 
     posAttr.needsUpdate = true;
@@ -352,16 +371,19 @@ export class CpuWaterEngine {
             Math.cos(b1 * 4 - a1 * 4 + time * 2.05) * 0.16) *
           ampBoost;
 
-        // Also blend live interactive PDE ripple slope from center of simulation
-        const ripIdx = z * this.gridSize + x;
+        // Also blend live interactive PDE ripple slope (128x128 grid mapped into 64x64 caustics)
+        const gN = this.gridSize;
+        const gMask = gN - 1;
+        const gx = (x << 1) & gMask;
+        const gz = (z << 1) & gMask;
         const ripX =
-          (this.curr[z * this.gridSize + ((x + 1) & 63)] -
-            this.curr[z * this.gridSize + ((x - 1) & 63)]) *
-          0.9;
+          (this.curr[gz * gN + ((gx + 1) & gMask)] -
+            this.curr[gz * gN + ((gx - 1) & gMask)]) *
+          1.15;
         const ripZ =
-          (this.curr[((z + 1) & 63) * this.gridSize + x] -
-            this.curr[((z - 1) & 63) * this.gridSize + x]) *
-          0.9;
+          (this.curr[((gz + 1) & gMask) * gN + gx] -
+            this.curr[((gz - 1) & gMask) * gN + gx]) *
+          1.15;
 
         const nx = sx + ripX + sunShiftX * 0.12;
         const nz = sz + ripZ + sunShiftZ * 0.12;
@@ -378,7 +400,6 @@ export class CpuWaterEngine {
         this.splat(accR, N, txR, tzR, 0.32);
         this.splat(accG, N, txG, tzG, 0.34);
         this.splat(accB, N, txB, tzB, 0.36);
-        void ripIdx;
       }
     }
 

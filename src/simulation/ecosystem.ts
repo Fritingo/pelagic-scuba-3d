@@ -25,6 +25,7 @@ import {
   type WrasseRig,
   type BenthicRayRig,
 } from './maldivesSpecies';
+import { MALDIVES_SPECIES_BY_ID } from '../data/maldivesSpeciesCatalog';
 
 // Reusable scratch math objects for zero-GC animation loop
 const _mat4 = new THREE.Matrix4();
@@ -1840,19 +1841,22 @@ export function buildMarineEcosystem(
     const entries: MarineSpeciesEntry[] = [];
     for (let i = 0; i < catalog.length; i++) {
       const c = catalog[i];
+      const profile = MALDIVES_SPECIES_BY_ID.get(c.id);
       const st = c.getState(currentSeason, currentPhase);
       c.getPos(_vecA);
       const dist = diverPos.distanceTo(_vecA);
       const depth = Math.max(0, -_vecA.y);
       entries.push({
         id: c.id,
-        commonName: c.commonName,
-        scientificName: c.scientificName,
-        category: c.category,
-        zone: c.zone,
+        commonName: profile?.commonName ?? c.commonName,
+        scientificName: profile?.scientificName ?? c.scientificName,
+        category: profile?.category ?? c.category,
+        zone: profile?.zone ?? c.zone,
         behavior: st.behavior,
-        scheduleHint: c.scheduleHint,
-        bioSummary: c.bioSummary,
+        scheduleHint: profile?.scheduleHint ?? c.scheduleHint,
+        bioSummary: profile?.bioSummary ?? c.bioSummary,
+        sizeInfo: profile?.sizeInfo ?? '',
+        depthRange: profile?.depthRange ?? '',
         distanceMeters: Number(dist.toFixed(1)),
         depthMeters: Number(depth.toFixed(1)),
         inCloseRange: st.activeNow && dist < 17.0,

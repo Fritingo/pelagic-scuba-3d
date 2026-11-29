@@ -30,6 +30,8 @@ function createInitialTelemetry(initial: OceanParams): DiveTelemetry {
     lockedTargetName: null,
     timePhase: getTimePhase(initial.timeOfDayHours),
     formattedTime: formatHoursToClock(initial.timeOfDayHours),
+    boatSpeedKnots: 0,
+    boatHeadingDeg: 0,
     speciesLog: [],
   };
 }
@@ -53,6 +55,7 @@ export default function App() {
   const [computeMode, setComputeMode] = useState<ComputeMode>('cpu');
   const [quality, setQuality] = useState<QualityPreset>('high');
   const [activePreset, setActivePreset] = useState<CameraPreset>('scuba');
+  const [selectedSpeciesId, setSelectedSpeciesId] = useState<string | null>(null);
   const [params, setParams] = useState<OceanParams>(() => initialParamsRef.current!);
   const [telemetry, setTelemetry] = useState<DiveTelemetry>(() =>
     createInitialTelemetry(initialParamsRef.current!)
@@ -100,7 +103,7 @@ export default function App() {
     };
   }, []);
 
-  // Global keyboard shortcuts: H = toggle HUD dock, F = toggle dive torch, Escape = unlock target
+  // Global keyboard shortcuts: H = toggle HUD dock, F = toggle dive torch, Escape = unlock & close detail card
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -113,6 +116,7 @@ export default function App() {
           return next;
         });
       } else if (e.code === 'Escape') {
+        setSelectedSpeciesId(null);
         controllerRef.current?.lockTarget(null);
       }
     };
@@ -205,6 +209,7 @@ export default function App() {
       return next;
     });
     setActivePreset('scuba');
+    setSelectedSpeciesId(speciesId);
     controllerRef.current?.lockTarget(speciesId);
   }, []);
 
@@ -233,6 +238,7 @@ export default function App() {
   const handleSelectPreset = useCallback((preset: CameraPreset) => {
     setActivePreset(preset);
     if (preset === 'manta') {
+      setSelectedSpeciesId('manta');
       // Ensure manta rays are active if user selects Manta Chase during nighttime
       setParams((prev) => {
         const effHours = prev.useLocalTime
@@ -254,16 +260,27 @@ export default function App() {
         }
         return prev;
       });
+    } else if (preset === 'boat') {
+      setSelectedSpeciesId(null);
     }
     controllerRef.current?.setCameraPreset(preset);
   }, []);
 
   const handleLockTarget = useCallback((targetId: string | null) => {
+    if (targetId) {
+      setActivePreset('scuba');
+    }
     controllerRef.current?.lockTarget(targetId);
   }, []);
 
   const handleDropRipple = useCallback(() => {
     controllerRef.current?.dropRipple();
+  }, []);
+
+  const handleDiveFromBoat = useCallback(() => {
+    setActivePreset('scuba');
+    setSelectedSpeciesId(null);
+    controllerRef.current?.diveFromBoat();
   }, []);
 
   return (
@@ -286,7 +303,7 @@ export default function App() {
         >
           <div className="text-lg font-bold tracking-widest text-sky-100">PELAGIC</div>
           <p className="mt-2 text-sm text-sky-200/80">
-            正在建構馬爾地夫環礁 3D 海洋波場、海底焦散與 12 種明星海洋生態系...
+            正在建構馬爾地夫環礁 3D 海洋波場、多尼潛水船與 12 種明星海洋生態系...
           </p>
         </div>
       )}
@@ -323,6 +340,8 @@ export default function App() {
           capabilities={capabilities}
           switchingEngine={switchingEngine}
           dockCollapsed={dockCollapsed}
+          selectedSpeciesId={selectedSpeciesId}
+          onSelectSpecies={setSelectedSpeciesId}
           onToggleDock={() => setDockCollapsed((prev) => !prev)}
           onChangeComputeMode={handleChangeComputeMode}
           onChangeQuality={handleChangeQuality}
@@ -333,6 +352,7 @@ export default function App() {
           onChangeTime={handleChangeTime}
           onUpdateParams={handleUpdateParams}
           onDropRipple={handleDropRipple}
+          onDiveFromBoat={handleDiveFromBoat}
         />
       )}
     </main>
