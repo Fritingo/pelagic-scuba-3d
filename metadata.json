@@ -1,0 +1,6 @@
+{
+  "name": "Pelagic — 3D 水肺潛水與海洋生態模擬",
+  "description": "互動式 3D 水肺潛水與海洋生態模擬器，融合即時水面波動、海底焦散光影、斯涅爾窗與多樣海洋生物，支援 WebGPU 與 CPU 雙運算引擎，適用 GitHub Pages 靜態部署。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
