@@ -6,6 +6,16 @@ export type MaldivesSeason = 'northeast_dry' | 'southwest_monsoon';
 
 export type TimePhase = 'dawn' | 'day' | 'dusk' | 'night';
 
+export type BehaviorCategory =
+  | 'feeding'
+  | 'courtship'
+  | 'cleaning'
+  | 'hunting'
+  | 'cruising'
+  | 'breathing'
+  | 'resting'
+  | 'landmark';
+
 export type CameraPreset =
   | 'scuba'
   | 'boat'
@@ -58,6 +68,11 @@ export interface MarineSpeciesEntry {
   category: string;
   zone: string;
   behavior: string;
+  behaviorStateLabel: string;
+  behaviorCategory: BehaviorCategory;
+  respirationNote: string;
+  maldivesEcologyFact: string;
+  conservationStatus: string;
   scheduleHint: string;
   bioSummary: string;
   sizeInfo: string;

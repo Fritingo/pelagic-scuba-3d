@@ -26,10 +26,15 @@ import {
   Calendar,
   Ruler,
   Anchor,
+  Activity,
+  Heart,
+  ShieldCheck,
+  Wind,
 } from 'lucide-react';
 import { MALDIVES_SPECIES_BY_ID } from '../data/maldivesSpeciesCatalog';
 import {
   formatHoursToClock,
+  type BehaviorCategory,
   type CameraPreset,
   type ComputeMode,
   type DiveTelemetry,
@@ -98,6 +103,24 @@ function getPhaseLabel(phase: TimePhase): string {
       return '黃昏';
     case 'night':
       return '夜潛';
+  }
+}
+
+function getBehaviorAccentClass(category: BehaviorCategory): string {
+  switch (category) {
+    case 'feeding':
+    case 'hunting':
+      return 'text-amber-300';
+    case 'courtship':
+      return 'text-rose-300';
+    case 'cleaning':
+      return 'text-teal-300';
+    case 'breathing':
+      return 'text-sky-200';
+    case 'resting':
+      return 'text-indigo-300';
+    default:
+      return 'text-sky-300';
   }
 }
 
@@ -210,25 +233,32 @@ export const DiveHud: React.FC<DiveHudProps> = ({
           </div>
         </div>
 
-        {/* Detailed Marine Species Field Card (pulled directly from MALDIVES_SPECIES_CATALOG) */}
+        {/* Ecological Observation Panel (生態觀測面板): Live Behavior State + Maldives Ecology Knowledge Card */}
         {cardProfile ? (
           <aside
-            className="pointer-events-auto w-[320px] sm:w-[360px] rounded-xl border border-sky-400/35 px-4 py-3 text-left"
+            className="pointer-events-auto w-[332px] sm:w-[376px] max-h-[calc(100vh-235px)] overflow-y-auto rounded-xl border border-sky-300/25 px-4 py-3 text-left"
             style={{ backgroundColor: 'rgba(5, 16, 28, 0.92)' }}
-            aria-label="海洋生物詳細資訊卡"
+            aria-label="生態觀測面板"
           >
-            {/* Card Header */}
-            <div className="flex items-start justify-between gap-2 pb-2 border-b border-sky-200/12">
+            {/* Panel Header */}
+            <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-sky-200/12">
               <div className="min-w-0">
-                <div className="flex items-baseline gap-2">
+                <div className="flex items-center gap-2 text-[11px] text-sky-300/85">
+                  <span className="font-semibold tracking-wide">生態觀測面板</span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span className="text-slate-300">
+                    {isCardLocked ? '鏡頭追蹤鎖定中' : '物種檔案檢視'}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-baseline gap-2">
                   <h2 className="text-sm font-bold text-slate-50 truncate">
                     {cardProfile.commonName}
                   </h2>
-                  <span className="text-[11px] text-sky-300/80 whitespace-nowrap">
+                  <span className="text-[11px] text-slate-400 whitespace-nowrap">
                     {cardProfile.category}
                   </span>
                 </div>
-                <div className="text-xs italic text-slate-300/90 truncate">
+                <div className="text-xs italic text-slate-300/85 truncate">
                   {cardProfile.scientificName}
                 </div>
               </div>
@@ -238,84 +268,122 @@ export const DiveHud: React.FC<DiveHudProps> = ({
                   onSelectSpecies(null);
                   if (isCardLocked) onLockTarget(null);
                 }}
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors shrink-0"
-                title="關閉詳細資訊卡"
-                aria-label="關閉詳細資訊卡"
+                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors shrink-0"
+                title="關閉生態觀測面板"
+                aria-label="關閉生態觀測面板"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Live Status Line */}
+            {/* Section 1: Real-Time Behavior Status (當前行為狀態) */}
             {cardLiveEntry && (
-              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono-tabular">
-                {cardLiveEntry.activeNow ? (
-                  <>
-                    <span className="font-sans font-medium text-teal-300">
-                      {isCardLocked ? '鏡頭追蹤中' : '目前出沒中'}
-                    </span>
-                    <span className="text-slate-500">·</span>
-                    <span className="font-sans text-sky-200">{cardLiveEntry.behavior}</span>
-                    <span className="text-slate-500">·</span>
-                    <span className="text-slate-300">
-                      距 {cardLiveEntry.distanceMeters.toFixed(1)}m / 深{' '}
-                      {cardLiveEntry.depthMeters.toFixed(1)}m
-                    </span>
-                  </>
-                ) : (
-                  <span className="font-sans text-amber-300/90">
-                    目前非出沒時段（{cardLiveEntry.behavior}）
+              <section className="py-2.5 border-b border-sky-200/12" aria-label="當前行為狀態">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
+                    {cardLiveEntry.behaviorCategory === 'courtship' ? (
+                      <Heart className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                    ) : cardLiveEntry.behaviorCategory === 'cleaning' ? (
+                      <Sparkles className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+                    ) : (
+                      <Activity className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                    )}
+                    <span>當前行為狀態</span>
                   </span>
+                  <span
+                    className={`font-semibold whitespace-nowrap ${
+                      cardLiveEntry.activeNow
+                        ? getBehaviorAccentClass(cardLiveEntry.behaviorCategory)
+                        : 'text-amber-300/90'
+                    }`}
+                  >
+                    {cardLiveEntry.activeNow ? cardLiveEntry.behaviorStateLabel : '非出沒時段'}
+                  </span>
+                </div>
+
+                <p className="mt-1 text-xs font-medium text-slate-100 leading-relaxed">
+                  {cardLiveEntry.behavior}
+                </p>
+
+                {cardLiveEntry.activeNow && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono-tabular text-slate-300">
+                    <span>距離 {cardLiveEntry.distanceMeters.toFixed(1)} m</span>
+                    <span aria-hidden="true" className="text-slate-600">·</span>
+                    <span>水深 {cardLiveEntry.depthMeters.toFixed(1)} m</span>
+                    <span aria-hidden="true" className="text-slate-600">·</span>
+                    <span className="font-sans text-slate-300">
+                      出沒 {cardLiveEntry.abundanceCount} 隻
+                    </span>
+                  </div>
                 )}
-              </div>
+
+                <div className="mt-1.5 flex items-start gap-1.5 text-[11px] text-sky-200/90 leading-snug">
+                  <Wind className="w-3 h-3 mt-0.5 text-sky-300 shrink-0" />
+                  <span>{cardProfile.respirationNote}</span>
+                </div>
+              </section>
             )}
 
-            {/* Structured Field Rows from MALDIVES_SPECIES_CATALOG */}
-            <dl className="mt-2.5 space-y-2 text-xs">
-              <div>
-                <dt className="flex items-center gap-1.5 text-[11px] font-medium text-sky-300/85">
-                  <MapPin className="w-3 h-3 shrink-0" />
-                  <span>主要出沒區域</span>
-                </dt>
-                <dd className="mt-0.5 text-slate-200 leading-relaxed">{cardProfile.zone}</dd>
+            {/* Section 2: Maldives Ecological Knowledge Card (馬爾地夫生態知識卡片) */}
+            <section className="pt-2.5" aria-label="馬爾地夫生態知識卡片">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-200/95">
+                <BookOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>馬爾地夫生態知識卡片</span>
               </div>
 
-              <div>
-                <dt className="flex items-center gap-1.5 text-[11px] font-medium text-sky-300/85">
-                  <Calendar className="w-3 h-3 shrink-0" />
-                  <span>出沒季節與時段</span>
-                </dt>
-                <dd className="mt-0.5 text-slate-200 leading-relaxed">
-                  {cardProfile.scheduleHint}
-                </dd>
-              </div>
+              <p className="mt-1.5 text-xs text-slate-100/95 leading-relaxed">
+                {cardProfile.maldivesEcologyFact}
+              </p>
 
-              <div>
-                <dt className="flex items-center gap-1.5 text-[11px] font-medium text-sky-300/85">
-                  <BookOpen className="w-3 h-3 shrink-0" />
-                  <span>生態習性</span>
-                </dt>
-                <dd className="mt-0.5 text-slate-200/95 leading-relaxed">
-                  {cardProfile.bioSummary}
-                </dd>
-              </div>
+              <dl className="mt-2.5 space-y-2 text-xs">
+                <div>
+                  <dt className="flex items-center gap-1.5 text-[11px] font-medium text-sky-300/85">
+                    <MapPin className="w-3 h-3 shrink-0" />
+                    <span>馬爾地夫主要出沒區域</span>
+                  </dt>
+                  <dd className="mt-0.5 text-slate-200 leading-relaxed">{cardProfile.zone}</dd>
+                </div>
 
-              <div className="flex items-center gap-4 pt-0.5 text-[11px] text-slate-300">
-                <span className="inline-flex items-center gap-1">
-                  <Ruler className="w-3 h-3 text-sky-300/80" />
-                  <span>{cardProfile.sizeInfo}</span>
-                </span>
-                <span className="text-slate-600">·</span>
-                <span>常見深度 {cardProfile.depthRange}</span>
-              </div>
-            </dl>
+                <div>
+                  <dt className="flex items-center gap-1.5 text-[11px] font-medium text-sky-300/85">
+                    <Calendar className="w-3 h-3 shrink-0" />
+                    <span>出沒季節與時段</span>
+                  </dt>
+                  <dd className="mt-0.5 text-slate-200 leading-relaxed">
+                    {cardProfile.scheduleHint}
+                  </dd>
+                </div>
 
-            {/* Card Footer Actions */}
+                <div>
+                  <dt className="text-[11px] font-medium text-sky-300/85">生物特性與習性</dt>
+                  <dd className="mt-0.5 text-slate-200/90 leading-relaxed">
+                    {cardProfile.bioSummary}
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="mt-2.5 pt-2 border-t border-sky-200/10 space-y-1 text-[11px] text-slate-300">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="inline-flex items-center gap-1">
+                    <Ruler className="w-3 h-3 text-sky-300/80" />
+                    <span>{cardProfile.sizeInfo}</span>
+                  </span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span>常見深度 {cardProfile.depthRange}</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-teal-200/90">
+                  <ShieldCheck className="w-3 h-3 text-teal-300 shrink-0" />
+                  <span>{cardProfile.conservationStatus}</span>
+                </div>
+              </div>
+            </section>
+
+            {/* Panel Footer Actions */}
             <div className="mt-3 pt-2.5 border-t border-sky-200/12 flex items-center justify-between gap-2">
               {cardLiveEntry?.activeNow ? (
                 <>
                   <span className="text-[11px] text-slate-400">
-                    {isCardLocked ? '拖曳環繞 · 滾輪縮放' : '點擊即可自動鎖定視角'}
+                    {isCardLocked ? '拖曳環繞 · 滾輪縮放' : '鎖定鏡頭即時觀察行為'}
                   </span>
                   <button
                     type="button"
@@ -341,7 +409,7 @@ export const DiveHud: React.FC<DiveHudProps> = ({
                 </>
               ) : (
                 <>
-                  <span className="text-[11px] text-slate-400">調整至出沒時令即可目擊</span>
+                  <span className="text-[11px] text-slate-400">切換至出沒時令即可目擊</span>
                   <button
                     type="button"
                     onClick={() => onJumpToSpeciesWindow(cardProfile.id)}
@@ -599,8 +667,20 @@ export const DiveHud: React.FC<DiveHudProps> = ({
                         <div className="w-full truncate text-[10px] italic text-slate-400">
                           {entry.scientificName}
                         </div>
-                        <div className="mt-0.5 w-full truncate text-[10px] text-sky-200/85">
-                          {isActive ? entry.behavior : entry.scheduleHint}
+                        <div className="mt-0.5 w-full truncate text-[10px]">
+                          {isActive ? (
+                            <>
+                              <span
+                                className={`font-medium ${getBehaviorAccentClass(entry.behaviorCategory)}`}
+                              >
+                                {entry.behaviorStateLabel}
+                              </span>
+                              <span className="text-slate-500"> · </span>
+                              <span className="text-sky-200/85">{entry.behavior}</span>
+                            </>
+                          ) : (
+                            <span className="text-slate-400">{entry.scheduleHint}</span>
+                          )}
                         </div>
                         <div className="mt-0.5 flex w-full items-center justify-between text-[10px] font-mono-tabular text-slate-400">
                           {isActive ? (
